@@ -207,7 +207,7 @@ Every icon is a 9×9 bitmap in `PIX` in `ui/js/app.js`: nine rows joined by `|`,
 - **Size in whole 9 px steps.** `.i` is 1.1 em rounded to the nearest 9 px (18, 27, 36 px), so every icon pixel covers whole screen pixels. `.i.big` is 2.4 em (empty states). Location, agenda and fact icons are 1.25 em; window keys and checkmarks 0.9 em.
 - **Colour comes from context.** `--accent` on label bands and on the pressed program key, `--text-3` on idle program keys and facts, inherited everywhere else.
 - **Icons sit next to a word.** Icon-only buttons (window keys, close, checkboxes) carry `title` and `aria-label`; the SVG itself is `aria-hidden`.
-- **View icons are keyed by view id:** `now today inbox work exams week classes events links all`. The rest: `done search plus focus play pause check clock next prev pin go ext lab help filter ticket flag flame building walk bell close video trash wmin wmax wrest sun moon draw pick erase line arrow box oval` (`sun` and `moon` mark the Day and Night theme slots; `draw` is the editor's Drawing key and `pick` to `oval` are the drawing layer's tools).
+- **View icons are keyed by view id:** `now today inbox work exams week classes events links all`. The rest: `done search plus focus play pause check clock next prev pin go ext lab help filter ticket flag flame building walk bell close video trash wmin wmax wrest sun moon draw pick erase line arrow box oval` (`sun` and `moon` mark the Day and Night theme slots; `draw` is the editor's Drawing key and `pick` to `oval` are the drawing layer's tools). `quiz` marks a Pocket Quiz quiz in the sidebar's Practice folders.
 
 To add one, draw it on a 9×9 grid with 1 px strokes and no diagonals thinner than a pixel, add it to `PIX`, draw its line version on a 24 grid in `LINE`, and use `ic("name")`. Pocket Start (`start.js`) and the Windhawk assets (`build_assets.py`) draw from their own copies; add it there too if they need it.
 
@@ -287,7 +287,8 @@ Every node is an `.sd-it` wrapper (`role="none"`) holding its `.sd-row` (the `tr
   - `ok`, `busy`, `off`, `bad`: signed in. The cloud alone with a `.ck-dot`: `--ok`, the accent blinking in steps, `--text-3` offline, `--bad` on an error. The title says the account and the last sync, and a click opens the Sync dialog.
 
   It stays in the one-column layout, where the other top bar keys move to the deck.
-- `.mtop`: brandmark (`.logo` LCD "C" + name), `.crumb` (date and quarter context), search, the sync key, Focus, Add, LCD clock, window keys. The clock hides below 64 em, key labels below 34 em (except "Sign in").
+- `.islandkey`: the island key after the sync key, desktop app only. The `now` icon alone; it shows or hides the floating island (`toggle_island`).
+- `.mtop`: brandmark (`.logo` LCD "C" + name), `.crumb` (date and quarter context), search, the sync key, Notes (`.notekey`, `on` while the Notes view shows; its number key is the sidebar's, `notesKey()`; icon and number only below 72 em), Focus, Add, LCD clock, window keys. The clock hides below 64 em, key labels below 34 em (except "Sign in").
 
 ### Modules (F3)
 
@@ -403,7 +404,7 @@ Rows group under `.grp` headers (Overdue, Today, Tomorrow …) when sorted by du
 ### Lenses
 
 - **Calendar** (key 6, view id `week`): `.calbar` on top, a `.seg` of Day · Week · Month (Day is the default), `‹` `›` keys (`[` `]`) around a `.cal-t` LCD of the range, and **Today** once you've paged away. Every mode shows the list's items, so the filter bar narrows them.
-- **Day** (`.dv-head`, `.dayv` > `.dv-grid` > `.dv-hr`, `.dv-col` > `.dv-ev` and `.dv-flag` > `.dv-fi`, then `.dv-past`, `.dv-now` > `.dv-nt`, `.dv-gap`): one day hour by hour, like a phone calendar.
+- **Day** (`.dv-next` at the end of `.calbar`, then `.dayv` > `.dv-grid` > `.dv-hr`, `.dv-col` > `.dv-ev` and `.dv-flag` > `.dv-fi`, then `.dv-past`, `.dv-now` > `.dv-nt`, `.dv-gap`): one day hour by hour, like a phone calendar.
   - **Grid and placement:** everything placed in time sits at `--t` (hours since midnight) times `--hh` (an hour's height, 3.4 em; 3 em under 30 em) and keeps the grid's font size, so its em means the same everywhere. Text sizes go on the spans inside.
   - **Head:** the day ("Today", "Tomorrow", "In 3 days"), the date, what's booked and how much is due, and an LCD counting down to the next thing (Starts in / Due in, hot under 30 min) or, during one, to its end.
   - **Hours:** each `.dv-hr` row is a button that starts quick add at that hour ("today 3pm"). The current hour's label is bold.
@@ -491,7 +492,7 @@ The Theme section of the Appearance drawer (`themeSec()` in `lab.js`, styles in 
 |---|---|---|
 | Dialog | `.dialog.panel` (`.sm` 30 em) | a module with a band: title, hint in the count slot, a ghost close key. Phones drop it from the top so the keyboard never covers the input. |
 | Palette and pick lists | `.pal-res` > `.pal-sec`, `.pal-it` (`.on`) | used by search, snooze and help |
-| Toast | `.toast` | message, then Undo or one action; at most four, bottom right (above the deck on phones). An undo toast offers Redo, and Trash when the undo threw a version away |
+| Toast | `.toast` | message, then Undo or one action; at most four, bottom right (above the deck on phones). An undo toast offers Redo, and Trash when the undo threw a version away. A reminder's text is a link (`.msg[data-act="showItem"]`) to the item in the calendar |
 | Trash | `.trash` > `.display`, `.pal-res` of `.pal-it` (`.tr-t`: title over why · when · course), `.row2` (limit) | an LCD of its size against the limit, rows restore on click or 1–9, Empty takes a second press |
 | Radial menu | `.radial` > `.ring`, `.hub`, `.rb` (`--x`, `--y`: the spoke's direction); `.radial.r8` for seven or eight keys | right-click or long-press; `menuFor` picks the menu for what's under the pointer (an item, a note, a class, a sidebar folder, a view key, a calendar hour or day, the top bar, else the app's), and the hub names it in five letters or fewer. Keys sit on an ellipse (3 × 4 em; `.r8` puts eight places on 3.4 × 7.2 em) and grow outward from the hub, so long labels never cover it; `openRadial` measures the menu and slides it inside the content. Fields, the note editor and selected text keep the system menu |
 | Key tips | `.tips` > `.tip` | graphite mono labels with an orange ring, shown while Alt is held |
@@ -503,7 +504,7 @@ Full-screen overlays (`.ov.full`) on the dot grid: `.fo-top` status line, `.fo-t
 
 ### Key deck
 
-`.deck`: the device's bottom row. Add (primary), Focus 25 (dark), Done, Snooze, Next, Search, then the engraved "Collegiapp CA-1" and a speaker grille. Windows at least 900 px tall turn the keys into legend keys (symbol over label, like a calculator). Below 52 em the keys share the width; on phones the deck sticks to the bottom like a tab bar and drops Next.
+`.deck`: the device's bottom row. Add (primary), Focus 25 (dark), Done, Snooze, Next, Notes, Search, then the engraved "Collegiapp CA-1" and a speaker grille. Windows at least 900 px tall turn the keys into legend keys (symbol over label, like a calculator). Below 52 em the keys share the width; on phones the deck sticks to the bottom like a tab bar and drops Next.
 
 ### Island
 

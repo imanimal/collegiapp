@@ -567,6 +567,18 @@ pub fn toggle_island(app: AppHandle) -> CmdResult<bool> {
     }
 }
 
+/// Show the island without toggling it off (focus's "Minimize to island").
+#[tauri::command]
+pub fn show_island(app: AppHandle) -> CmdResult<()> {
+    #[cfg(desktop)]
+    return crate::tray::show_island(&app).map_err(|e| e.to_string());
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
 /// The island's right-click menu, at the pointer (tray.rs `island_menu`). Runs on the main
 /// thread, where a native menu has to open.
 #[tauri::command]
@@ -667,6 +679,7 @@ pub fn start_focus(
     minutes: u32,
     level: FocusLevel,
     blocklist: Option<Vec<String>>,
+    task: Option<String>,
     app: AppHandle,
     focus: State<'_, FocusManager>,
     state: State<'_, SharedState>,
@@ -675,7 +688,7 @@ pub fn start_focus(
         Some(b) if !b.is_empty() => b,
         _ => lock(&state).data.settings.focus_blocklist.clone(),
     };
-    focus.start(&app, minutes, level, list)
+    focus.start(&app, minutes, level, list, task)
 }
 
 /// Hard/Lockdown can only end early with phrase "i choose distraction".
@@ -709,28 +722,29 @@ pub fn focus_blocklist(state: State<'_, SharedState>) -> Vec<String> {
     effective_blocklist(lock(&state).data.settings.focus_blocklist.clone())
 }
 
-/// A break (a UI timer between focus sessions) ran out: a system notification naming what's
-/// next, unless the main window is already in front showing it.
+/// A break (a UI timer between focus sessions) ran out: the main window comes forward to show
+/// it, and on a phone (no windows to raise) a system notification names what's next.
 #[tauri::command]
 pub fn break_over(next: Option<String>, app: AppHandle) {
-    let in_front = app
-        .get_webview_window("main")
-        .and_then(|w| Some(w.is_visible().ok()? && w.is_focused().ok()?))
-        .unwrap_or(false);
-    if in_front {
-        return;
+    #[cfg(desktop)]
+    {
+        let _ = next;
+        crate::tray::bring_forward(&app);
     }
-    use tauri_plugin_notification::NotificationExt;
-    let body = match next.as_deref().filter(|n| !n.trim().is_empty()) {
-        Some(n) => format!("Next: {n}"),
-        None => "Time to get back to it.".into(),
-    };
-    let _ = app
-        .notification()
-        .builder()
-        .title("Break over")
-        .body(body)
-        .show();
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let body = match next.as_deref().filter(|n| !n.trim().is_empty()) {
+            Some(n) => format!("Next: {n}"),
+            None => "Time to get back to it.".into(),
+        };
+        let _ = app
+            .notification()
+            .builder()
+            .title("Break over")
+            .body(body)
+            .show();
+    }
 }
 
 // ---- ICS import ---------------------------------------------------------------------------

@@ -250,10 +250,21 @@ pub fn import_gcal(g: &mut AppState, text: &str) -> Result<ImportCounts, String>
         now,
         &device,
     );
-    let mut n = merge_imported(&mut g.data.items, incoming, now, &device);
+    // a meeting moved or cancelled in Google leaves its old copy, which goes here
+    let mut n = ics::merge_occurrences(
+        &mut g.data.items,
+        incoming,
+        &events,
+        "gcal",
+        &picks.series,
+        from,
+        to,
+        now,
+        &device,
+    );
     n.updated += back;
     n.updated += ics::mark_sections(&mut g.data.items, "gcal", &picks.sections, now, &device);
-    n.removed = ics::prune_series(
+    n.removed += ics::prune_series(
         &mut g.data.items,
         "gcal",
         &picks.series,
@@ -279,10 +290,21 @@ pub fn import_gcal(g: &mut AppState, text: &str) -> Result<ImportCounts, String>
         now,
         &device,
     );
-    let e = merge_imported(&mut g.data.items, events_in, now, &device);
+    let e = ics::merge_occurrences(
+        &mut g.data.items,
+        events_in,
+        &events,
+        ics::GCAL_EVENT,
+        &keep,
+        from,
+        to,
+        now,
+        &device,
+    );
     n.added += e.added;
     n.updated += e.updated + back;
     n.unchanged += e.unchanged;
+    n.removed += e.removed;
     n.removed += ics::prune_series(
         &mut g.data.items,
         ics::GCAL_EVENT,

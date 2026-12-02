@@ -7,16 +7,18 @@
 //! DESCRIPTION/STATUS, EXDATE, RECURRENCE-ID overrides, and RRULE `FREQ=WEEKLY` with
 //! BYDAY/INTERVAL/UNTIL/COUNT expanded within a window. Other FREQs yield only DTSTART.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{
     DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday,
 };
 use serde::{Deserialize, Serialize};
 
+use uuid::Uuid;
+
 use crate::model::{
-    canvas_kind, course_in_text, normalize_token, stable_id, Course, InterruptLevel, Item,
-    ItemKind, Link, Source, Status,
+    canvas_kind, course_in_text, merge_imported, normalize_token, stable_id, Course, ImportCounts,
+    InterruptLevel, Item, ItemKind, Link, Source, Status,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -927,6 +929,77 @@ pub fn restore_series(
     n
 }
 
+/// [`merge_imported`] for one read of a calendar, then tombstone the meetings it no longer has.
+/// A meeting's occurrence key holds its start, so an event moved in Google comes back under a
+/// new key and the copy at the old time would stay for good (an EXDATE or a cancelled override
+/// leaves one too). A meeting goes when its series is in `keep` (a series that's gone is
+/// [`prune_series`]'s), its old start is a day or more inside `[from, to)` (which the export
+/// covers) and no override still holds it. When the series is a one-off, the copy at the new
+/// time takes what you gave the old one ([`Item::take_yours`]). Counts the meetings that went
+/// as removed.
+#[allow(clippy::too_many_arguments)]
+pub fn merge_occurrences(
+    items: &mut Vec<Item>,
+    incoming: Vec<Item>,
+    events: &[IcsEvent],
+    adapter: &str,
+    keep: &[String],
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    now: DateTime<Utc>,
+    device: &str,
+) -> ImportCounts {
+    let fresh: BTreeSet<Uuid> = incoming.iter().map(|i| i.id).collect();
+    // each series' meetings in this read, as the calendar gives them
+    let mut read: BTreeMap<String, Vec<Item>> = BTreeMap::new();
+    for it in &incoming {
+        if let Some(uid) = it.source.external_id.as_deref().map(series_uid) {
+            read.entry(uid.to_string()).or_default().push(it.clone());
+        }
+    }
+    let mut n = merge_imported(items, incoming, now, device);
+    let margin = Duration::days(1);
+    let gone: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| !i.deleted && i.source.adapter == adapter && !fresh.contains(&i.id))
+        .filter_map(|(k, i)| {
+            let (uid, stamp) = i.source.external_id.as_deref()?.rsplit_once('@')?;
+            let at = NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ")
+                .ok()?
+                .and_utc();
+            let held = events
+                .iter()
+                .any(|e| e.uid == uid && e.recurrence_id == Some(at) && !e.is_cancelled());
+            (keep.iter().any(|x| x == uid) && at >= from + margin && at < to - margin && !held)
+                .then_some(k)
+        })
+        .collect();
+    for &k in &gone {
+        let old = items[k].clone();
+        let uid = old
+            .source
+            .external_id
+            .as_deref()
+            .map(series_uid)
+            .unwrap_or("");
+        let lone = gone
+            .iter()
+            .filter(|&&j| items[j].source.external_id.as_deref().map(series_uid) == Some(uid))
+            .count()
+            == 1;
+        if let Some([reader]) = read.get(uid).map(Vec::as_slice).filter(|_| lone) {
+            if let Some(moved) = items.iter_mut().find(|i| i.id == reader.id && !i.deleted) {
+                moved.take_yours(&old, reader, now, device);
+            }
+        }
+        items[k].deleted = true;
+        items[k].touch(now, device);
+        n.removed += 1;
+    }
+    n
+}
+
 /// Series of `adapter` whose every item is deleted: what [`prune_series`] left behind before
 /// it noted the series it pruned (a whole series is only ever removed that way).
 pub fn fully_deleted_series(items: &[Item], adapter: &str) -> Vec<String> {
@@ -1260,6 +1333,99 @@ END:VCALENDAR\n";
             .unwrap();
         assert_eq!(mon.due, Some(u("2026-10-26T21:00:00Z")));
         assert_eq!(mon.end, Some(u("2026-10-26T22:15:00Z")));
+    }
+
+    fn mt2(start: &str, end: &str) -> String {
+        format!(
+            "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:mt2@google.com\nSUMMARY:CMPSC16 MIDTERM 2\n\
+             DTSTART:{start}\nDTEND:{end}\nLOCATION:ILP\nEND:VEVENT\nEND:VCALENDAR\n"
+        )
+    }
+
+    /// A weekly club on Sunday evenings (Mondays 02:00 UTC), Nov 2 to Nov 30.
+    fn club(exdate: &str, over: &str) -> String {
+        format!(
+            "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:club@google.com\nSUMMARY:Club\n\
+             DTSTART:20261102T020000Z\nDTEND:20261102T030000Z\nRRULE:FREQ=WEEKLY;COUNT=5\n{exdate}END:VEVENT\n\
+             {over}END:VCALENDAR\n"
+        )
+    }
+
+    /// One read of a Google export's events into `items`, as `import_gcal` does.
+    fn read_events(items: &mut Vec<Item>, ics: &str, now: DateTime<Utc>) -> ImportCounts {
+        let evs = parse_ics(ics, &pdt()).unwrap();
+        let (from, to) = (now - Duration::days(7), now + Duration::days(120));
+        let keep = gcal_event_series(&evs, &[]);
+        let incoming = gcal_to_event_items(&evs, &[], &[], from, to, &pdt(), now, "dev");
+        merge_occurrences(
+            items, incoming, &evs, GCAL_EVENT, &keep, from, to, now, "dev",
+        )
+    }
+
+    #[test]
+    fn an_event_moved_in_google_leaves_no_copy_and_keeps_your_edits() {
+        let now = u("2026-11-10T00:00:00Z");
+        let mut items = Vec::new();
+        let n = read_events(
+            &mut items,
+            &mt2("20261118T070000Z", "20261119T070000Z"),
+            now,
+        );
+        assert_eq!(n.added, 1);
+        // you make it an exam with a note and a takeover alert
+        let it = &mut items[0];
+        (it.kind, it.notes, it.interrupt) =
+            (ItemKind::Exam, "Bring ID".into(), InterruptLevel::Takeover);
+        // then move it in Google: its start is in its key, so it comes back as a new item
+        let later = u("2026-11-12T00:00:00Z");
+        let moved = mt2("20261118T233000Z", "20261119T003000Z");
+        let n = read_events(&mut items, &moved, later);
+        assert_eq!((n.added, n.removed), (1, 1));
+        let live: Vec<&Item> = items.iter().filter(|i| !i.deleted).collect();
+        assert_eq!(live.len(), 1, "the copy at the old time is gone");
+        let m = live[0];
+        assert_eq!(
+            (m.due, m.end),
+            (
+                Some(u("2026-11-18T23:30:00Z")),
+                Some(u("2026-11-19T00:30:00Z"))
+            )
+        );
+        assert_eq!(
+            (m.kind, m.notes.as_str(), m.interrupt),
+            (ItemKind::Exam, "Bring ID", InterruptLevel::Takeover)
+        );
+        let n = read_events(&mut items, &moved, later);
+        assert_eq!(
+            (n.added, n.updated, n.removed),
+            (0, 0, 0),
+            "the next read changes nothing"
+        );
+    }
+
+    #[test]
+    fn meetings_go_only_when_google_dropped_them() {
+        let mut items = Vec::new();
+        assert_eq!(
+            read_events(&mut items, &club("", ""), u("2026-11-01T00:00:00Z")).added,
+            5
+        );
+        // a week later Nov 23 is cancelled and Nov 30 moved past the window; Nov 2 is now older
+        // than the window, so this read doesn't have it either
+        let over = "BEGIN:VEVENT\nUID:club@google.com\nRECURRENCE-ID:20261130T020000Z\n\
+                    SUMMARY:Club\nDTSTART:20270601T020000Z\nDTEND:20270601T030000Z\nEND:VEVENT\n";
+        let n = read_events(
+            &mut items,
+            &club("EXDATE:20261123T020000Z\n", over),
+            u("2026-11-12T00:00:00Z"),
+        );
+        assert_eq!(n.removed, 1);
+        let gone: Vec<&str> = items
+            .iter()
+            .filter(|i| i.deleted)
+            .filter_map(|i| i.source.external_id.as_deref())
+            .collect();
+        assert_eq!(gone, vec!["club@google.com@20261123T020000Z"]);
     }
 
     #[test]

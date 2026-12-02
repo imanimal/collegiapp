@@ -59,6 +59,10 @@ To tune it, run `spicetify watch -s`: Spotify reloads every time you save `user.
 - **Only stable selectors.** The CSS uses Spotify's `main-*`, `Root__*` and `view-*` classes, `data-testid` and `data-encore-id`, never the hashed ones. When an update renames one, that part falls back to Spotify's look, and the colours still hold because they come from the Encore tokens. Run `spicetify apply` after Spotify updates.
 - **The right sidebar and Home** use the module and token rules only, with no band of their own. Their inner layouts use hashed classes, so they follow the colours but not the shapes. Home's shortcut tiles are the exception, since they carry named `view-homeShortcutsGrid-*` classes.
 
+## Blank icons
+
+If the icons go blank (empty keys, an orange play key with no triangle) with the theme on or off, it's Spotify, not the theme. Its Chromium stops drawing small SVG paths on the GPU with some drivers. This happened on an AMD RX 9070 XT (driver 32.0.31041.1004) with Spotify 1.2.79. Turn off Settings > Compatibility > Enable hardware acceleration, or add `ui.hardware_acceleration=false` to `%APPDATA%\Spotify\prefs` while Spotify is closed. Then start Spotify again.
+
 ## Changing a colour
 
 Edit `Pocket/color.ini` first, then `docs/UIKit/README.md` (the tables in section 2) and the other copies listed in its section 11. `user.css` reads `--pk-*` aliases of the same values. Apart from the Night fallbacks in its token block, don't put hex in it.

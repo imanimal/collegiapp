@@ -4,7 +4,9 @@ rules_version = '2';
 // its own documents. A write is a whole document with `d` the device and `s` the server's time of the write, which
 // pulls ask for, so it must be the server's time and not a device's clock. An item is `j` the item's JSON and `c` its
 // course's; the settings document (meta/settings) is `j` the synced settings' JSON, and PocketCanvas's (meta/pocketcanvas,
-// written by the Firefox extension on its own: ../pocketcanvas src/lib/cloud.js) is `j` its synced map's.
+// written by the Firefox extension on its own: ../pocketcanvas src/lib/cloud.js) is `j` its synced map's. A Pocket Quiz
+// quiz (quizzes/{id}: the desktop app's library sync and the hosted connector's quiz tools) is `j` the .pquiz file's
+// text and `p` its path in the library folder.
 service cloud.firestore {
   match /databases/{database}/documents {
     function mine(uid) {
@@ -20,6 +22,12 @@ service cloud.firestore {
       allow read, delete: if mine(uid);
       allow create, update: if mine(uid) && stamped(["j", "c", "d", "s"])
         && (!("c" in request.resource.data) || request.resource.data.c is string);
+    }
+    match /users/{uid}/quizzes/{id} {
+      allow read, delete: if mine(uid);
+      allow create, update: if mine(uid) && stamped(["j", "p", "d", "s"])
+        && request.resource.data.p is string && request.resource.data.p.size() <= 1000
+        && request.resource.data.j.size() <= 1000000;
     }
     match /users/{uid}/meta/settings {
       allow read, delete: if mine(uid);

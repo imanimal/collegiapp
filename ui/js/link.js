@@ -6,28 +6,59 @@
    PocketCanvas (../pocketcanvas src/lib/cloud.js) signs in here too, without the app: Firefox's
    identity.launchWebAuthFlow opens this page with the extension's redirect address (`ext`) and a state, and the page
    hands the token back by going to that address. Firefox catches it in the sign-in window, so it never loads anywhere,
-   and only addresses in EXT are taken: each one belongs to one extension id. */
+   and only addresses in EXT are taken: each one belongs to one extension id.
+   Pocket Quiz's desktop app signs in the same way as Collegiapp's, with `app=pocketquiz` in the hash so the page names
+   it; the post to the loopback port doesn't change. Its hosted connector sends Claude here with `svc=pocketquiz`. */
 (function () {
   const cfg = window.CA_CLOUD || {}, $ = (s) => document.querySelector(s), go = $("#go"), no = $("#no");
   const h = new URLSearchParams(location.hash.slice(1)), port = +h.get("port"), state = h.get("state") || "";
   // Firefox's redirect address is https://<SHA-1 of the add-on id>.extensions.allizom.org/
   const EXT = { "https://894d0d65806358af510c1fde2652d67b6cbf90ed.extensions.allizom.org/": "PocketCanvas" };
   const ext = h.get("ext") || "", who = Object.prototype.hasOwnProperty.call(EXT, ext) ? EXT[ext] : "";
+  // The hosted connectors (Collegiapp's connector/app.js and Pocket Quiz's, on Vercel) send Claude's sign-in here with a
+  // sealed request, and the Google token goes back to the one `svc` names. Only to these addresses: the hash picks one
+  // and can't name another, or a link could collect tokens.
+  const SVC = {
+    collegiapp: { url: "https://collegiapp-connector.vercel.app", name: "Collegiapp", what: "your Collegiapp list and notes" },
+    pocketquiz: { url: "https://pocketquiz-connector.vercel.app", name: "Pocket Quiz", what: "your Pocket Quiz quizzes and results" },
+  };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const svc = h.get("svc") || "collegiapp", service = own(SVC, svc) ? SVC[svc] : null;
+  // the desktop app asking to sign in; anything else reads as Collegiapp
+  const APPS = { pocketquiz: "Pocket Quiz" }, appName = own(APPS, h.get("app") || "") ? APPS[h.get("app")] : "";
+  const mcp = h.get("mcp") || "", client = (h.get("who") || "Claude").slice(0, 60), to = (h.get("to") || "").slice(0, 100);
   const msg = (t, bad) => { const m = $("#msg"); m.textContent = t; m.className = bad ? "bad" : ""; };
   const stop = (t) => { go.disabled = no.disabled = true; msg(t, true); };
-  if (who) {
+  if (mcp) {
+    if (!service) return stop("This sign-in link is for an app this page doesn't know. Start again from Claude.");
+    document.title = `Connect ${client} to ${service.name}`;
+    $("h1").textContent = `Connect ${client} to ${service.name}`;
+    $("main p").textContent = `${client} asked to read and change ${service.what}, the ones you sync with your Google account. Sign in with that account to allow it. You'll go back to ${to || "Claude"} after.`;
+  } else if (who) {
     document.title = `Sign in ${who}`;
     $("h1").textContent = `Sign in ${who}`;
     $("main p").textContent = `${who} in Firefox asked to sign in. Choose your Google account, and ${who} keeps your settings and class choices in it, in the same account Collegiapp syncs with.`;
+  } else if (appName) {
+    document.title = `Sign in ${appName}`;
+    $("h1").textContent = `Sign in the ${appName} app`;
+    $("main p").textContent = `${appName} on this computer asked to sign in. Choose your Google account, and ${appName} syncs your quizzes through it, the same account Collegiapp uses.`;
   }
   if (!cfg.apiKey || !cfg.projectId) return stop("This site has no Firebase project yet (ui/js/cloud-config.js).");
-  if (!/^[0-9a-f]{64}$/.test(state) || !(who || (port >= 1024 && port < 65536))) return stop(ext ? "Open this page from PocketCanvas: Settings › Sync › Sign in with Google." : "Open this page from Collegiapp: Sync across devices › Sign in with Google.");
+  if (!mcp && (!/^[0-9a-f]{64}$/.test(state) || !(who || (port >= 1024 && port < 65536)))) return stop(ext ? "Open this page from PocketCanvas: Settings › Sync › Sign in with Google." : appName ? `Open this page from ${appName}'s sign-in.` : "Open this page from Collegiapp: Sync across devices › Sign in with Google.");
 
   function send(fields) {
+    if (mcp) {
+      let tz = "";
+      try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { /* the connector picks one */ }
+      return post(service.url + "/oauth/done", Object.assign({ req: mcp, tz }, fields.id_token ? { id_token: fields.id_token } : {}));
+    }
     if (who) return location.replace(ext + "#" + new URLSearchParams(Object.assign({ state }, fields)));
+    post(`http://127.0.0.1:${port}/`, Object.assign({ state }, fields));
+  }
+  function post(action, fields) {
     const f = document.createElement("form");
-    f.method = "POST"; f.action = `http://127.0.0.1:${port}/`;
-    Object.entries(Object.assign({ state }, fields)).forEach(([k, v]) => {
+    f.method = "POST"; f.action = action;
+    Object.entries(fields).forEach(([k, v]) => {
       const i = document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; f.appendChild(i);
     });
     document.body.appendChild(f); f.submit();
@@ -57,7 +88,7 @@
     U.signInWithPopup(auth, p).then((r) => {
       const c = U.GoogleAuthProvider.credentialFromResult(r);
       if (!c || !c.idToken) throw new Error("Google didn't send an ID token. Try again.");
-      msg(`Signing in ${who || "the app"} as ${r.user.email}…`);
+      msg(`Signing in ${mcp ? client : who || appName || "the app"} as ${r.user.email}…`);
       send({ id_token: c.idToken });
     }).catch((e) => { go.disabled = false; msg(why(e), true); });
   });

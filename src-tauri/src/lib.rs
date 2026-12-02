@@ -18,7 +18,8 @@
 //! - "update-available" (all)   `UpdateInfo` when a check finds a newer release (updater.rs)
 //! - "update-progress" (all)    `{ done, total }` bytes while an update downloads
 //! - "update-check"  (to main)  tray "Check for updates": run the check and show the result
-//! - "open-item"     (to main)  an item id picked in Pocket Start or the island's menu: select it
+//! - "open-item"     (to main)  an item id picked in Pocket Start, the island's menu or a clicked
+//!   alert notification: select it (on its day in the calendar, for an event)
 //! - "note-for"      (to main)  an item id, the island menu's "Take notes": a new note for it
 //! - "start-open" / "start-apps" (to start)  Pocket Start shows / its app list changed (start.rs)
 //! - "gradescope"    (all)      the Gradescope `FeedLog` after you sign in and it imports
@@ -29,7 +30,8 @@
 //! - "power-off"     (to main)  `{ seq, quit }`: play the CRT turning off, then `power_done(seq)`
 //!   hides the window or quits (power.rs)
 //! - "cloud"         (all)      `CloudStatus` when sync signs in or out, starts or finishes a
-//!   cycle (cloud.rs); a pull that changed items also sends "items-changed" with "sync"
+//!   push, or its Listen stream catches up or drops (cloud.rs, listen.rs); a snapshot that changed
+//!   items also sends "items-changed" with "sync"
 
 mod ai;
 mod backdrop;
@@ -38,11 +40,14 @@ mod cloud;
 mod commands;
 mod export;
 mod feeds;
+mod listen;
 mod focus;
 mod gradescope;
 mod mcp;
+mod ocr;
 mod power;
 mod presence;
+mod quizzes;
 mod start;
 mod store;
 mod trash;
@@ -134,6 +139,7 @@ pub fn run() {
             commands::set_presence,
             commands::get_presence,
             commands::toggle_island,
+            commands::show_island,
             commands::island_menu,
             commands::backdrop,
             commands::start_apps,
@@ -169,6 +175,9 @@ pub fn run() {
             cloud::cloud_sign_in,
             cloud::cloud_sign_out,
             cloud::cloud_sync_now,
+            quizzes::list_quizzes,
+            quizzes::open_quiz,
+            ocr::read_picture,
         ])
         .setup(|app| {
             // COLLEGIAPP_DATA points the store at another folder (tests, a second profile)
@@ -200,6 +209,7 @@ pub fn run() {
                 tray::build(app.handle())?;
                 register_shortcuts(app.handle());
                 start::setup(app.handle());
+                presence::open_on_click(app.handle());
                 #[cfg(windows)]
                 backdrop::spawn(app.handle().clone());
                 if std::env::args().any(|a| a == "--minimized") {

@@ -14,35 +14,52 @@
 //!    in front, so `github.com/me/pa2` is a link and `main.rs`, `node.js/react` or `e.g.` stay text.
 //!    Trailing `. , ; : ! ? " ' > ] }` are left off, and a `)` while the link has more `)` than
 //!    `(` (a Wikipedia `…_(film)` keeps its own). The whole word leaves the title ([`link_in`]).
-//! 2. `!` `!!` `!!!` (whole word)          -> priority 1..3
+//! 2. `!` `!!` `!!!` (whole word)          -> priority 1..3; `asap` (any case) -> priority 3
 //!    `whenfree` (whole word, any case)    -> when free: [`Draft::fit_free`] moves the time to the
 //!    nearest free slot (see [`free_slot`]). With a date and no time it aims at 9:00 that day,
 //!    with neither at now.
 //! 3. `~2h` `~30m` `~1.5h` `~1h30m`         -> estimate minutes
 //! 4. `#tag`                               -> tag (as typed; de-duplicated case-insensitively)
 //! 5. `@place`                             -> location (text after `@`)
-//! 6. two/three-word dates/times: `next <weekday>`, `in 3d|2w`, `in 3 day(s)|week(s)`,
-//!    `<month> <day>`, `<day> <month>`, `at <time>`
+//! 6. dates/times of two or three words: `next <weekday>`, `next week` (its Monday),
+//!    `next weekend`, `in 3d|2w`, `in 3 day(s)|week(s)`, `in 2h|30m|2 hours|45 min|an hour`
+//!    (from now), `<month> <day>`, `<day> <month>` (`nov 12th` too), and a range of times
+//!    spelled out: `2 to 3pm`, `2pm - 3:30pm`, `10am until noon` (also `till` `til` `thru`).
+//!    A lead word `at` `by` `on` `due` `from` `this` before any date or time (this rule's or
+//!    rules 8-9's) goes with it, so `by fri`, `due tmr`, `on 11/12`, `from 2-3pm`, `this
+//!    weekend` leave the title (`due by|on|at` and `<lead> this` chain: `due by fri`, `on this
+//!    fri`); before anything else it's title text. After a lead a time wins over a course
+//!    (`at 4a` is 4 AM). `for 2h` (`for 90 min`, `for an hour`) is the length:
+//!    with a time it ends the item that long after, without one it's the estimate.
 //! 7. course: word equals (case-insensitive, spaces removed) an alias, code without space
 //!    (`cmpsc130a`), number (`130a`) or `cs`+number (`cs130a`). Checked before single-word
 //!    dates/times so a course like MATH 4A wins over "4a" = 4 AM.
 //! 8. single-word dates: `today|tod`, `tonight` (21:00 unless a time is given),
-//!    `tomorrow|tmr|tmrw`, weekday names + 3-letter abbreviations (next occurrence, same
-//!    weekday = today), `M/D` (this year; >7 days in the past -> next year), `eod` (today
-//!    23:59), `eow` (coming Friday 23:59; Friday = today)
-//! 9. single-word times: `5pm` `5:30pm` `11:59p` `9a` `17:00` `noon` `midnight` (=23:59)
+//!    `tomorrow|tmr|tmrw`, weekday names + 3-letter abbreviations and `tues thur thurs weds`
+//!    (next occurrence, same weekday = today), `M/D` (this year; >7 days in the past -> next
+//!    year), `M/D/YY` `M/D/YYYY` `YYYY-MM-DD`, `eod` (today 23:59), `eow` (coming Friday 23:59;
+//!    Friday = today), `weekend` (coming Saturday; Sunday = today)
+//! 9. single-word times: `5pm` `5:30pm` `11:59p` `9a` `5p.m.` `17:00` `noon` `midnight`
+//!    (=23:59), `morning` (9:00) `afternoon` (14:00) `evening` (18:00), and ranges `2-3pm`
+//!    `2pm-3pm` `10am-12pm` `14:00-15:30` (an en dash works too). A bare hour in a range takes
+//!    the other end's am/pm unless that starts it after the end (`11-1pm` is 11 AM to 1 PM,
+//!    `9-5pm` 9 to 5); both bare is no range (`ch 2-3`). An end before the start is the next
+//!    day. `5 pm` and `2-3 p.m.` (a number, a space, then am/pm) read as one word.
 //! 10. otherwise the word is title text. If it is a kind keyword it is ALSO a `KindHint`
 //!     token (stays in the title) and the FIRST such keyword sets the kind:
 //!     word lowercased, non-alphanumerics trimmed from both ends, trailing digits stripped,
 //!     then: hw homework pset assignment essay paper writeup pa -> assignment;
-//!     exam midterm final, and `mt`+digits -> exam; quiz -> quiz; lab -> lab;
+//!     exam midterm final test, and `mt`+digits -> exam; quiz -> quiz; lab -> lab;
 //!     read reading ch chapter -> reading; project proj -> project; oh -> office_hours;
 //!     buy pick return renew call email print -> errand;
-//!     apply application internship -> application; else task.
+//!     apply application internship -> application;
+//!     meeting mtg appt appointment interview event -> event; else task. With no kind word,
+//!     an item that got an end (a range, or `for` with a time) is an event.
 //!
 //! Later tokens of the same type override earlier ones (last date/time/course/priority/
 //! estimate/location wins); tags and links accumulate. Date without time -> 23:59 that day.
-//! Time without date -> today if still in the future, else tomorrow. Title = remaining words
+//! Time without date -> today if still in the future, else tomorrow. A range's end (or a
+//! `for` length) sets [`Draft::end`]. Title = remaining words
 //! in original order joined by single spaces; with none, the item is named after its first link
 //! ([`Draft::into_item`]), so a pasted link alone makes "Canvas". Token spans are UTF-8 byte offsets into the
 //! input (equal to JS string indices for ASCII input).
@@ -56,7 +73,8 @@
 //! earlier on a tie. The item gets `due` = the slot's start and `end` = its end.
 
 use chrono::{
-    DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone, Utc, Weekday,
+    DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone, Timelike, Utc,
+    Weekday,
 };
 use serde::{Deserialize, Serialize};
 
@@ -230,9 +248,9 @@ fn trim_link_end(mut s: &str) -> &str {
 pub(crate) fn weekday_from(w: &str) -> Option<Weekday> {
     Some(match w {
         "monday" | "mon" => Weekday::Mon,
-        "tuesday" | "tue" => Weekday::Tue,
-        "wednesday" | "wed" => Weekday::Wed,
-        "thursday" | "thu" => Weekday::Thu,
+        "tuesday" | "tue" | "tues" => Weekday::Tue,
+        "wednesday" | "wed" | "weds" => Weekday::Wed,
+        "thursday" | "thu" | "thur" | "thurs" => Weekday::Thu,
         "friday" | "fri" => Weekday::Fri,
         "saturday" | "sat" => Weekday::Sat,
         "sunday" | "sun" => Weekday::Sun,
@@ -268,7 +286,12 @@ fn all_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// `12`, or `12th` `1st` `2nd` `3rd`.
 fn day_num(w: &str) -> Option<u32> {
+    let w = ["st", "nd", "rd", "th"]
+        .iter()
+        .find_map(|x| w.strip_suffix(x))
+        .unwrap_or(w);
     if w.len() <= 2 && all_digits(w) {
         let d: u32 = w.parse().ok()?;
         (1..=31).contains(&d).then_some(d)
@@ -287,64 +310,343 @@ fn month_day(today: NaiveDate, month: u32, day: u32) -> Option<NaiveDate> {
     }
 }
 
+/// `M/D` (see [`month_day`]), or `M/D/YY` and `M/D/YYYY` as written.
 fn slash_date(today: NaiveDate, w: &str) -> Option<NaiveDate> {
-    let (m, d) = w.split_once('/')?;
-    if m.len() > 2 || d.len() > 2 || !all_digits(m) || !all_digits(d) {
+    let mut parts = w.split('/');
+    let (m, d, y) = (parts.next()?, parts.next()?, parts.next());
+    if parts.next().is_some() || m.len() > 2 || d.len() > 2 || !all_digits(m) || !all_digits(d)
+    {
         return None;
     }
-    month_day(today, m.parse().ok()?, d.parse().ok()?)
+    let (m, d) = (m.parse().ok()?, d.parse().ok()?);
+    match y {
+        None => month_day(today, m, d),
+        Some(y) if all_digits(y) && matches!(y.len(), 2 | 4) => {
+            let y: i32 = y.parse().ok()?;
+            NaiveDate::from_ymd_opt(if y < 100 { 2000 + y } else { y }, m, d)
+        }
+        Some(_) => None,
+    }
 }
 
-/// `5pm` `5:30pm` `11:59p` `9a` `17:00` `noon` `midnight`(=23:59). Input must be lowercase.
-pub(crate) fn parse_time(w: &str) -> Option<NaiveTime> {
+/// `2026-11-12`.
+fn iso_date(w: &str) -> Option<NaiveDate> {
+    let mut parts = w.split('-');
+    let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
+    let ok = parts.next().is_none()
+        && y.len() == 4
+        && (1..=2).contains(&m.len())
+        && (1..=2).contains(&d.len())
+        && [y, m, d].iter().all(|x| all_digits(x));
+    if !ok {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(y.parse().ok()?, m.parse().ok()?, d.parse().ok()?)
+}
+
+/// The coming Saturday, or today on a Sunday.
+fn weekend(today: NaiveDate) -> NaiveDate {
+    if today.weekday() == Weekday::Sun {
+        today
+    } else {
+        next_weekday(today, Weekday::Sat)
+    }
+}
+
+/// A clock reading before it's on the 24-hour dial: `5pm` `5:30p` `11a.m.` `17:00` `2:30`
+/// `noon` `midnight`, or a bare hour `5` that only a range can place (see [`range`]).
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    h: u32,
+    m: u32,
+    mer: Mer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mer {
+    Am,
+    Pm,
+    /// `17:00` or `2:30`: a colon and no am/pm, read as written on its own.
+    Colon,
+    /// `noon`, `midnight`.
+    Fixed,
+    /// `5`: no colon and no am/pm.
+    Bare,
+}
+
+impl Clock {
+    /// As written: am/pm, or the 24-hour reading.
+    fn time(self) -> NaiveTime {
+        let h = match self.mer {
+            Mer::Am => self.h % 12,
+            Mer::Pm => self.h % 12 + 12,
+            _ => self.h,
+        };
+        hm(h, self.m)
+    }
+
+    /// Whether a range's other end decides its half of the day: no am/pm and an hour of 1-12.
+    fn loose(self) -> bool {
+        matches!(self.mer, Mer::Bare | Mer::Colon) && (1..=12).contains(&self.h)
+    }
+
+    /// A loose reading in the morning or, with `pm`, the afternoon.
+    fn half(self, pm: bool) -> NaiveTime {
+        hm(self.h % 12 + if pm { 12 } else { 0 }, self.m)
+    }
+
+    fn pm(self) -> bool {
+        self.time() >= hm(12, 0)
+    }
+}
+
+/// Input must be lowercase.
+fn clock(w: &str) -> Option<Clock> {
     match w {
-        "noon" => return Some(hm(12, 0)),
-        "midnight" => return Some(hm(23, 59)),
+        "noon" => return Some(Clock { h: 12, m: 0, mer: Mer::Fixed }),
+        "midnight" => return Some(Clock { h: 23, m: 59, mer: Mer::Fixed }),
         _ => {}
     }
-    let (body, pm) = if let Some(b) = w.strip_suffix("pm").or_else(|| w.strip_suffix('p')) {
-        (b, Some(true))
-    } else if let Some(b) = w.strip_suffix("am").or_else(|| w.strip_suffix('a')) {
-        (b, Some(false))
-    } else {
-        (w, None)
+    let pm = ["p.m.", "pm", "p"].iter().find_map(|x| w.strip_suffix(x));
+    let am = ["a.m.", "am", "a"].iter().find_map(|x| w.strip_suffix(x));
+    let (body, mer) = match (pm, am) {
+        (Some(b), _) => (b, Mer::Pm),
+        (None, Some(b)) => (b, Mer::Am),
+        (None, None) => (w, Mer::Bare),
     };
-    let (h, m) = match body.split_once(':') {
+    let (h, m, colon) = match body.split_once(':') {
         Some((h, m)) => {
             if m.len() != 2 || !all_digits(m) {
                 return None;
             }
-            (h, m.parse::<u32>().ok()?)
+            (h, m.parse::<u32>().ok()?, true)
         }
-        None => {
-            pm?; // a bare number is never a time
-            (body, 0)
-        }
+        None => (body, 0, false),
     };
     if h.is_empty() || h.len() > 2 || !all_digits(h) || m > 59 {
         return None;
     }
     let h: u32 = h.parse().ok()?;
-    let h24 = match pm {
-        Some(is_pm) => {
-            if !(1..=12).contains(&h) {
-                return None;
-            }
-            match (h, is_pm) {
-                (12, false) => 0,
-                (12, true) => 12,
-                (h, true) => h + 12,
-                (h, false) => h,
-            }
+    let mer = if mer == Mer::Bare && colon { Mer::Colon } else { mer };
+    let ok = match mer {
+        Mer::Colon => h <= 23,
+        _ => (1..=12).contains(&h),
+    };
+    ok.then_some(Clock { h, m, mer })
+}
+
+/// `5pm` `5:30pm` `11:59p` `9a` `5p.m.` `17:00` `noon` `midnight`(=23:59). Input must be lowercase.
+pub(crate) fn parse_time(w: &str) -> Option<NaiveTime> {
+    clock(w).filter(|c| c.mer != Mer::Bare).map(Clock::time)
+}
+
+/// A range's start and end (rule 9). A loose end (no am/pm, see [`Clock::loose`]) takes the
+/// other end's half of the day unless that starts it after the end. With both ends loose the
+/// start is as written and the end the first reading after it (`9:00-5` is 9 to 17); two bare
+/// numbers are no range.
+fn range(a: Clock, b: Clock) -> Option<(NaiveTime, NaiveTime)> {
+    let after = |start: NaiveTime, pm: bool| {
+        let end = b.half(pm);
+        if end <= start { b.half(!pm) } else { end }
+    };
+    Some(match (a.loose(), b.loose()) {
+        (true, true) if a.mer == Mer::Bare && b.mer == Mer::Bare => return None,
+        (true, true) => (a.time(), after(a.time(), false)),
+        (true, false) => {
+            let end = b.time();
+            let start = a.half(b.pm());
+            (if start > end { a.half(!b.pm()) } else { start }, end)
         }
+        (false, true) => (a.time(), after(a.time(), a.pm())),
+        (false, false) => (a.time(), b.time()),
+    })
+}
+
+/// `2-3pm` `2pm-3pm` `14:00-15:30`, with a hyphen, en dash or em dash between.
+fn range_word(w: &str) -> Option<(NaiveTime, NaiveTime)> {
+    let (a, b) = w.split_once(['-', '–', '—'])?;
+    range(clock(a)?, clock(b)?)
+}
+
+/// The words between the ends of a range spelled out: `2 to 3pm`.
+const RANGE_WORDS: [&str; 9] = ["-", "–", "—", "to", "till", "til", "until", "thru", "through"];
+
+/// Words that go with the date or time after them: `by fri`, `due tmr`, `at 5pm` (rule 6).
+const LEADS: [&str; 6] = ["at", "by", "on", "due", "from", "this"];
+
+fn unit_minutes(u: &str) -> Option<f64> {
+    match u {
+        "m" | "min" | "mins" | "minute" | "minutes" => Some(1.0),
+        "h" | "hr" | "hrs" | "hour" | "hours" => Some(60.0),
+        _ => None,
+    }
+}
+
+fn number(w: &str) -> Option<f64> {
+    let ok = !w.is_empty()
+        && w.matches('.').count() <= 1
+        && w.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && w.bytes().any(|b| b.is_ascii_digit());
+    ok.then(|| w.parse().ok()).flatten()
+}
+
+/// A length for `in` and `for`: `2h` `30m` `1.5h` `1h30m` `90min` `2hrs`, or two words
+/// `2 hours` `45 min` `an hour`. Minutes, and how many words it took.
+fn length(w: &[String]) -> Option<(u32, usize)> {
+    let a = w.first()?.as_str();
+    let one = parse_est(a).or_else(|| {
+        let at = a.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+        let (n, u) = a.split_at(at);
+        Some((number(n)? * unit_minutes(u)?).round() as u32)
+    });
+    let (mins, used) = match one {
+        Some(m) => (m, 1),
         None => {
-            if h > 23 {
-                return None;
-            }
-            h
+            let n = if matches!(a, "a" | "an") { 1.0 } else { number(a)? };
+            ((n * unit_minutes(w.get(1)?)?).round() as u32, 2)
         }
     };
-    NaiveTime::from_hms_opt(h24, m, 0)
+    (mins > 0).then_some((mins, used))
+}
+
+/// A date or time read from the words (rules 6, 8 and 9).
+#[derive(Debug, Clone, Copy)]
+enum When {
+    /// A day and the time it means without one (23:59, or 21:00 for `tonight`).
+    Day(NaiveDate, NaiveTime),
+    Time(NaiveTime),
+    /// `2-3pm`: the start and the end.
+    Range(NaiveTime, NaiveTime),
+    /// `in 2h`: a moment.
+    Moment(DateTime<FixedOffset>),
+}
+
+impl When {
+    fn token(self) -> TokenKind {
+        match self {
+            When::Day(..) => TokenKind::Date,
+            _ => TokenKind::Time,
+        }
+    }
+}
+
+/// Rule 6's dates and times at the start of `w`, with how many words they took.
+fn when_multi(w: &[String], now: DateTime<FixedOffset>) -> Option<(When, usize)> {
+    let today = now.date_naive();
+    let day = |d: NaiveDate, used: usize| Some((When::Day(d, hm(23, 59)), used));
+    let a = w.first()?.as_str();
+    let b = w.get(1)?.as_str();
+    let c = w.get(2).map(String::as_str);
+    if a == "next" {
+        if let Some(wd) = weekday_from(b) {
+            return day(next_weekday(today, wd) + Duration::days(7), 2);
+        }
+        if b == "week" {
+            let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+            return day(monday + Duration::days(7), 2);
+        }
+        if b == "weekend" {
+            return day(next_weekday(weekend(today) + Duration::days(1), Weekday::Sat), 2);
+        }
+    }
+    if a == "in" {
+        if let Some(days) = rel_compact(b) {
+            return day(today + Duration::days(days), 2);
+        }
+        if let (true, Some(mult)) = (all_digits(b) && b.len() <= 4, c.and_then(rel_unit)) {
+            return day(today + Duration::days(b.parse::<i64>().unwrap_or(0) * mult), 3);
+        }
+        if let Some((mins, used)) = length(&w[1..]) {
+            return Some((When::Moment(now + Duration::minutes(mins as i64)), 1 + used));
+        }
+    }
+    if let (Some(m), Some(d)) = (month_from(a), day_num(b)) {
+        if let Some(dt) = month_day(today, m, d) {
+            return day(dt, 2);
+        }
+    }
+    if let (Some(d), Some(m)) = (day_num(a), month_from(b)) {
+        if let Some(dt) = month_day(today, m, d) {
+            return day(dt, 2);
+        }
+    }
+    if RANGE_WORDS.contains(&b) {
+        if let Some((s, e)) = clock(a).zip(c.and_then(clock)).and_then(|(x, y)| range(x, y)) {
+            return Some((When::Range(s, e), 3));
+        }
+    }
+    None
+}
+
+/// Rules 8 and 9: a date or time in one word.
+fn when_single(w: &str, now: DateTime<FixedOffset>) -> Option<When> {
+    let today = now.date_naive();
+    let day = |d: NaiveDate| Some(When::Day(d, hm(23, 59)));
+    match w {
+        "today" | "tod" | "eod" => return day(today),
+        "tonight" => return Some(When::Day(today, hm(21, 0))),
+        "tomorrow" | "tmr" | "tmrw" => return day(today + Duration::days(1)),
+        "eow" => return day(next_weekday(today, Weekday::Fri)),
+        "weekend" => return day(weekend(today)),
+        "morning" => return Some(When::Time(hm(9, 0))),
+        "afternoon" => return Some(When::Time(hm(14, 0))),
+        "evening" => return Some(When::Time(hm(18, 0))),
+        _ => {}
+    }
+    if let Some(wd) = weekday_from(w) {
+        return day(next_weekday(today, wd));
+    }
+    if let Some(d) = slash_date(today, w).or_else(|| iso_date(w)) {
+        return day(d);
+    }
+    if let Some((s, e)) = range_word(w) {
+        return Some(When::Range(s, e));
+    }
+    parse_time(w).map(When::Time)
+}
+
+/// How long the item lasts, once there's a start: until a time, or for minutes.
+#[derive(Debug, Clone, Copy)]
+enum Span {
+    Until(NaiveTime),
+    For(u32),
+}
+
+/// What a [`When`] says, into the draft's day, time and span (the last of each wins).
+fn apply(
+    w: When,
+    date: &mut Option<(NaiveDate, NaiveTime)>,
+    time: &mut Option<NaiveTime>,
+    span: &mut Option<Span>,
+) {
+    match w {
+        When::Day(d, t) => *date = Some((d, t)),
+        When::Time(t) => *time = Some(t),
+        When::Range(a, b) => {
+            *time = Some(a);
+            *span = Some(Span::Until(b));
+        }
+        When::Moment(m) => {
+            let t = hm(m.hour(), m.minute());
+            *date = Some((m.date_naive(), t));
+            *time = Some(t);
+        }
+    }
+}
+
+/// The words, with a number and the am/pm after it (`5 pm`, `2-3 p.m.`) joined into one.
+fn join_meridiem(input: &str) -> Vec<(usize, usize, &str)> {
+    let mut out: Vec<(usize, usize, &str)> = Vec::new();
+    for w in split_words(input) {
+        let mer = matches!(w.2.to_lowercase().as_str(), "am" | "pm" | "a.m." | "p.m.");
+        match out.last_mut() {
+            Some(prev) if mer && prev.2.ends_with(|c: char| c.is_ascii_digit()) => {
+                *prev = (prev.0, w.1, &input[prev.0..w.1]);
+            }
+            _ => out.push(w),
+        }
+    }
+    out
 }
 
 /// `2h` `30m` `1.5h` `1h30m` (text after `~`).
@@ -407,7 +709,7 @@ pub fn kind_hint(word: &str) -> Option<ItemKind> {
         "hw" | "homework" | "pset" | "assignment" | "essay" | "paper" | "writeup" | "pa" => {
             ItemKind::Assignment
         }
-        "exam" | "midterm" | "final" => ItemKind::Exam,
+        "exam" | "midterm" | "final" | "test" => ItemKind::Exam,
         "quiz" => ItemKind::Quiz,
         "lab" => ItemKind::Lab,
         "read" | "reading" | "ch" | "chapter" => ItemKind::Reading,
@@ -415,17 +717,17 @@ pub fn kind_hint(word: &str) -> Option<ItemKind> {
         "oh" => ItemKind::OfficeHours,
         "buy" | "pick" | "return" | "renew" | "call" | "email" | "print" => ItemKind::Errand,
         "apply" | "application" | "internship" => ItemKind::Application,
+        "meeting" | "mtg" | "appt" | "appointment" | "interview" | "event" => ItemKind::Event,
         _ => return None,
     })
 }
 
 /// Parse a quick-add line. `now` carries the user's local UTC offset; dates are resolved in it.
 pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Draft {
-    let words = split_words(input);
+    let words = join_meridiem(input);
     let n = words.len();
     let today = now.date_naive();
     let off = *now.offset();
-    let eod = hm(23, 59);
 
     let mut tokens: Vec<Token> = Vec::new();
     let mut title_words: Vec<&str> = Vec::new();
@@ -433,6 +735,7 @@ pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Dra
     let mut course_id: Option<String> = None;
     let mut date: Option<(NaiveDate, NaiveTime)> = None; // (day, default time)
     let mut time: Option<NaiveTime> = None;
+    let mut span: Option<Span> = None;
     let mut est: Option<u32> = None;
     let mut priority: u8 = 0;
     let mut tags: Vec<String> = Vec::new();
@@ -440,7 +743,11 @@ pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Dra
     let mut links: Vec<Link> = Vec::new();
     let mut when_free = false;
 
-    let lower: Vec<String> = words.iter().map(|w| w.2.to_lowercase()).collect();
+    // `5 pm` (joined) reads as `5pm`
+    let lower: Vec<String> = words
+        .iter()
+        .map(|w| w.2.split_whitespace().collect::<String>().to_lowercase())
+        .collect();
     let mut i = 0;
     // 0. note prefix
     let note = lower
@@ -458,8 +765,6 @@ pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Dra
     while i < n {
         let (s, _, raw) = words[i];
         let lw = lower[i].as_str();
-        let nx = lower.get(i + 1).map(String::as_str);
-        let nx2 = lower.get(i + 2).map(String::as_str);
         let mut push = |kind: TokenKind, last: usize| {
             tokens.push(Token {
                 start: s,
@@ -485,6 +790,12 @@ pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Dra
         if !note && lw == "whenfree" {
             when_free = true;
             push(TokenKind::WhenFree, i);
+            i += 1;
+            continue;
+        }
+        if !note && lw == "asap" {
+            priority = 3;
+            push(TokenKind::Priority, i);
             i += 1;
             continue;
         }
@@ -532,54 +843,41 @@ pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Dra
             i += 1;
             continue;
         }
-        // 6. multi-word dates / times
-        if lw == "next" {
-            if let Some(wd) = nx.and_then(weekday_from) {
-                date = Some((next_weekday(today, wd) + Duration::days(7), eod));
-                push(TokenKind::Date, i + 1);
-                i += 2;
+        // 6. a lead word with the date or time after it, then dates and times of more words
+        if LEADS.contains(&lw) {
+            // `due by fri`, `due at 5pm`, `on this fri`
+            let mut j = i + 1;
+            let at_j = |j: usize| lower.get(j).map(String::as_str);
+            if lw == "due" && matches!(at_j(j), Some("by" | "on" | "at")) {
+                j += 1;
+            }
+            if lw != "this" && at_j(j) == Some("this") {
+                j += 1;
+            }
+            let rest = &lower[j..];
+            let found = when_multi(rest, now).or_else(|| {
+                rest.first()
+                    .and_then(|w| when_single(w, now))
+                    .map(|w| (w, 1))
+            });
+            if let Some((w, used)) = found {
+                apply(w, &mut date, &mut time, &mut span);
+                push(w.token(), j + used - 1);
+                i = j + used;
                 continue;
             }
         }
-        if lw == "in" {
-            if let Some(days) = nx.and_then(rel_compact) {
-                date = Some((today + Duration::days(days), eod));
-                push(TokenKind::Date, i + 1);
-                i += 2;
-                continue;
-            }
-            if let (Some(num), Some(mult)) = (
-                nx.filter(|x| all_digits(x) && x.len() <= 4),
-                nx2.and_then(rel_unit),
-            ) {
-                let days = num.parse::<i64>().unwrap_or(0) * mult;
-                date = Some((today + Duration::days(days), eod));
-                push(TokenKind::Date, i + 2);
-                i += 3;
-                continue;
-            }
+        if let Some((w, used)) = when_multi(&lower[i..], now) {
+            apply(w, &mut date, &mut time, &mut span);
+            push(w.token(), i + used - 1);
+            i += used;
+            continue;
         }
-        if lw == "at" {
-            if let Some(t) = nx.and_then(parse_time) {
-                time = Some(t);
-                push(TokenKind::Time, i + 1);
-                i += 2;
-                continue;
-            }
-        }
-        if let (Some(m), Some(d)) = (month_from(lw), nx.and_then(day_num)) {
-            if let Some(dt) = month_day(today, m, d) {
-                date = Some((dt, eod));
-                push(TokenKind::Date, i + 1);
-                i += 2;
-                continue;
-            }
-        }
-        if let (Some(d), Some(m)) = (day_num(lw), nx.and_then(month_from)) {
-            if let Some(dt) = month_day(today, m, d) {
-                date = Some((dt, eod));
-                push(TokenKind::Date, i + 1);
-                i += 2;
+        if lw == "for" {
+            if let Some((mins, used)) = length(&lower[i + 1..]) {
+                span = Some(Span::For(mins));
+                push(TokenKind::Estimate, i + used);
+                i += 1 + used;
                 continue;
             }
         }
@@ -590,27 +888,10 @@ pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Dra
             i += 1;
             continue;
         }
-        // 8. single-word dates
-        let single_date = match lw {
-            "today" | "tod" => Some((today, eod)),
-            "tonight" => Some((today, hm(21, 0))),
-            "tomorrow" | "tmr" | "tmrw" => Some((today + Duration::days(1), eod)),
-            "eod" => Some((today, eod)),
-            "eow" => Some((next_weekday(today, Weekday::Fri), eod)),
-            _ => weekday_from(lw)
-                .map(|wd| (next_weekday(today, wd), eod))
-                .or_else(|| slash_date(today, lw).map(|d| (d, eod))),
-        };
-        if let Some(dt) = single_date {
-            date = Some(dt);
-            push(TokenKind::Date, i);
-            i += 1;
-            continue;
-        }
-        // 9. time
-        if let Some(t) = parse_time(lw) {
-            time = Some(t);
-            push(TokenKind::Time, i);
+        // 8, 9. dates and times in one word
+        if let Some(w) = when_single(lw, now) {
+            apply(w, &mut date, &mut time, &mut span);
+            push(w.token(), i);
             i += 1;
             continue;
         }
@@ -641,10 +922,28 @@ pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Dra
         }
         (None, None) => None,
     };
+    // a time to start from: one was given, or the day came with one (tonight, in 2h)
+    let timed = time.is_some() || date.is_some_and(|(_, t)| t != hm(23, 59));
+    let end = match (due, span) {
+        (Some(d), Some(Span::Until(t))) => {
+            let e = at(&off, d.date_naive(), t);
+            Some(if e <= d { e + Duration::days(1) } else { e })
+        }
+        (Some(d), Some(Span::For(m))) if timed => Some(d + Duration::minutes(m as i64)),
+        _ => None,
+    };
+    if let (Some(Span::For(m)), None) = (span, end) {
+        est = est.or(Some(m));
+    }
+    let kind = kind.unwrap_or(if end.is_some() && !when_free {
+        ItemKind::Event
+    } else {
+        ItemKind::Task
+    });
 
     Draft {
         title: title_words.join(" "),
-        kind: kind.unwrap_or(ItemKind::Task),
+        kind,
         course_id,
         due,
         est_minutes: est,
@@ -654,7 +953,7 @@ pub fn parse(input: &str, now: DateTime<FixedOffset>, courses: &[Course]) -> Dra
         links,
         tokens,
         when_free,
-        end: None,
+        end,
         moved: 0,
     }
 }
@@ -665,7 +964,15 @@ impl Draft {
         if !self.when_free {
             return;
         }
-        let len = Duration::minutes(self.est_minutes.unwrap_or(60).clamp(5, 12 * 60) as i64);
+        // a range or `for` with a time gave the length; else the estimate, an hour without one
+        let len = self
+            .due
+            .zip(self.end)
+            .map(|(d, e)| e - d)
+            .filter(|l| *l > Duration::zero())
+            .unwrap_or_else(|| {
+                Duration::minutes(self.est_minutes.unwrap_or(60).clamp(5, 12 * 60) as i64)
+            });
         let target = self
             .due
             .filter(|d| *d > now)
@@ -1210,5 +1517,160 @@ mod tests {
         let n = p("note: whenfree is a keyword");
         assert!(!n.when_free);
         assert_eq!(n.title, "whenfree is a keyword");
+    }
+
+    fn span(s: &str) -> (Option<DateTime<FixedOffset>>, Option<DateTime<FixedOffset>>) {
+        let d = p(s);
+        (d.due, d.end)
+    }
+
+    fn from_to(a: &str, b: &str) -> (Option<DateTime<FixedOffset>>, Option<DateTime<FixedOffset>>) {
+        (Some(dt(a)), Some(dt(b)))
+    }
+
+    #[test]
+    fn time_ranges() {
+        let d = p("dentist 2-3pm");
+        assert_eq!(d.title, "dentist");
+        assert_eq!(d.kind, ItemKind::Event, "an end makes it an event");
+        assert_eq!(
+            (d.due, d.end),
+            from_to("2026-10-28T14:00:00-07:00", "2026-10-28T15:00:00-07:00")
+        );
+        let cases = [
+            ("x 11-1pm", "2026-10-28T11:00:00-07:00", "2026-10-28T13:00:00-07:00"),
+            ("x 9-5pm fri", "2026-10-30T09:00:00-07:00", "2026-10-30T17:00:00-07:00"),
+            ("x 2:30-4pm", "2026-10-28T14:30:00-07:00", "2026-10-28T16:00:00-07:00"),
+            ("x 10am-12pm tmr", "2026-10-29T10:00:00-07:00", "2026-10-29T12:00:00-07:00"),
+            ("x 14:00-15:30", "2026-10-28T14:00:00-07:00", "2026-10-28T15:30:00-07:00"),
+            ("x 11:00-12:30", "2026-10-28T11:00:00-07:00", "2026-10-28T12:30:00-07:00"),
+            ("x 11:00-5", "2026-10-28T11:00:00-07:00", "2026-10-28T17:00:00-07:00"),
+            ("x 2pm\u{2013}3pm", "2026-10-28T14:00:00-07:00", "2026-10-28T15:00:00-07:00"),
+            ("x 10pm-1am", "2026-10-28T22:00:00-07:00", "2026-10-29T01:00:00-07:00"),
+            ("x 2pm-4", "2026-10-28T14:00:00-07:00", "2026-10-28T16:00:00-07:00"),
+            ("x 11am-1", "2026-10-28T11:00:00-07:00", "2026-10-28T13:00:00-07:00"),
+            ("x 8-noon sat", "2026-10-31T08:00:00-07:00", "2026-10-31T12:00:00-07:00"),
+            ("x 8-9am", "2026-10-29T08:00:00-07:00", "2026-10-29T09:00:00-07:00"),
+            ("x 2 to 3pm", "2026-10-28T14:00:00-07:00", "2026-10-28T15:00:00-07:00"),
+            ("x from 2pm until 3:30pm", "2026-10-28T14:00:00-07:00", "2026-10-28T15:30:00-07:00"),
+            ("x 10am till noon", "2026-10-29T10:00:00-07:00", "2026-10-29T12:00:00-07:00"),
+            ("x 2-3 pm", "2026-10-28T14:00:00-07:00", "2026-10-28T15:00:00-07:00"),
+            ("x 9 am - 10 a.m. thu", "2026-10-29T09:00:00-07:00", "2026-10-29T10:00:00-07:00"),
+        ];
+        for (text, a, b) in cases {
+            assert_eq!(span(text), from_to(a, b), "{text}");
+            assert_eq!(p(text).title, "x", "{text}");
+        }
+        let d = p("read ch 2-3");
+        assert_eq!(
+            (d.title.as_str(), d.due, d.end),
+            ("read ch 2-3", None, None),
+            "two bare numbers stay text"
+        );
+        assert_eq!(p("hw 2-3pm").kind, ItemKind::Assignment, "a kind word still wins");
+        let d = p("meet 2pm to 3pm");
+        assert_eq!(d.tokens[1].kind, TokenKind::Time);
+        assert_eq!((d.tokens[1].start, d.tokens[1].end), (5, 15));
+        let mut d = p("study 2-4pm whenfree");
+        assert_eq!(d.kind, ItemKind::Task, "when free stays a task");
+        d.fit_free(&[], now());
+        assert_eq!(
+            (d.due, d.end),
+            from_to("2026-10-28T14:00:00-07:00", "2026-10-28T16:00:00-07:00"),
+            "the range is the length"
+        );
+    }
+
+    #[test]
+    fn lead_words_go_with_the_date() {
+        let fri = Some(dt("2026-10-30T23:59:00-07:00"));
+        assert_eq!((p("hw due fri").title, p("hw due fri").due), ("hw".into(), fri));
+        assert_eq!(p("hw due by fri").title, "hw");
+        assert_eq!(p("hw due by fri").due, fri);
+        assert_eq!(p("call on this fri").title, "call");
+        assert_eq!(p("call this fri").due, fri);
+        let d = p("essay by tmr 5pm");
+        assert_eq!(
+            (d.title.as_str(), d.due),
+            ("essay", Some(dt("2026-10-29T17:00:00-07:00")))
+        );
+        let d = p("party on 11/12");
+        assert_eq!(
+            (d.title.as_str(), d.due),
+            ("party", Some(dt("2026-11-12T23:59:00-07:00")))
+        );
+        let d = p("quiz at 4a");
+        assert_eq!(d.course_id, None, "after a lead it's a time");
+        assert_eq!(d.due, Some(dt("2026-10-29T04:00:00-07:00")));
+        assert_eq!(p("work on pa2 by fri").title, "work on pa2");
+        assert_eq!(p("depends on this").title, "depends on this");
+        assert_eq!(p("do this by fri").title, "do this");
+        assert_eq!(p("stop by office").title, "stop by office");
+        let d = p("meet by 5pm");
+        assert_eq!((d.tokens[1].start, d.tokens[1].end), (5, 11));
+    }
+
+    #[test]
+    fn in_hours_and_for_a_length() {
+        let d = p("call mom in 2h");
+        assert_eq!(
+            (d.title.as_str(), d.due),
+            ("call mom", Some(dt("2026-10-28T12:00:00-07:00")))
+        );
+        assert_eq!(p("x in 30 min").due, Some(dt("2026-10-28T10:30:00-07:00")));
+        assert_eq!(p("x in an hour").due, Some(dt("2026-10-28T11:00:00-07:00")));
+        assert_eq!(p("x in 90m").due, Some(dt("2026-10-28T11:30:00-07:00")));
+        assert_eq!(p("x in 1.5 hours").due, Some(dt("2026-10-28T11:30:00-07:00")));
+        assert_eq!(p("x in 3d").due, Some(dt("2026-10-31T23:59:00-07:00")));
+        let d = p("gym 5pm for 1h");
+        assert_eq!((d.title.as_str(), d.kind), ("gym", ItemKind::Event));
+        assert_eq!(
+            (d.due, d.end),
+            from_to("2026-10-28T17:00:00-07:00", "2026-10-28T18:00:00-07:00")
+        );
+        let d = p("study for 2 hours");
+        assert_eq!(
+            (d.title.as_str(), d.est_minutes, d.end, d.kind),
+            ("study", Some(120), None, ItemKind::Task),
+            "without a time it's the estimate"
+        );
+        let d = p("study for midterm");
+        assert_eq!((d.title.as_str(), d.kind), ("study for midterm", ItemKind::Exam));
+        assert_eq!(
+            span("x tonight for 90 min"),
+            from_to("2026-10-28T21:00:00-07:00", "2026-10-28T22:30:00-07:00")
+        );
+    }
+
+    #[test]
+    fn more_dates_times_and_words() {
+        let due = |s: &str| p(s).due;
+        let at = |s: &str| Some(dt(s));
+        assert_eq!(due("x 5 pm"), at("2026-10-28T17:00:00-07:00"));
+        assert_eq!(p("x 5 pm").title, "x");
+        assert_eq!(due("x 5:30 p.m."), at("2026-10-28T17:30:00-07:00"));
+        assert_eq!(due("x 5p.m."), at("2026-10-28T17:00:00-07:00"));
+        assert_eq!(p("I am here").title, "I am here");
+        assert_eq!(due("x fri morning"), at("2026-10-30T09:00:00-07:00"));
+        assert_eq!(due("x morning"), at("2026-10-29T09:00:00-07:00"), "past -> tomorrow");
+        assert_eq!(due("x afternoon"), at("2026-10-28T14:00:00-07:00"));
+        assert_eq!(due("x evening"), at("2026-10-28T18:00:00-07:00"));
+        assert_eq!(due("x next week"), at("2026-11-02T23:59:00-07:00"));
+        assert_eq!(due("x weekend"), at("2026-10-31T23:59:00-07:00"));
+        assert_eq!(p("x this weekend").title, "x");
+        assert_eq!(due("x next weekend"), at("2026-11-07T23:59:00-07:00"));
+        assert_eq!(due("x 11/12/27"), at("2027-11-12T23:59:00-07:00"));
+        assert_eq!(due("x 1/5/2027"), at("2027-01-05T23:59:00-07:00"));
+        assert_eq!(due("x 2026-12-03"), at("2026-12-03T23:59:00-07:00"));
+        assert_eq!(due("x nov 12th"), at("2026-11-12T23:59:00-07:00"));
+        assert_eq!(due("x 3rd dec"), at("2026-12-03T23:59:00-07:00"));
+        assert_eq!(due("x tues"), at("2026-11-03T23:59:00-07:00"));
+        assert_eq!(due("x thurs 3pm"), at("2026-10-29T15:00:00-07:00"));
+        let d = p("email prof asap");
+        assert_eq!((d.title.as_str(), d.priority), ("email prof", 3));
+        let d = p("team meeting thu 3-4pm");
+        assert_eq!((d.title.as_str(), d.kind), ("team meeting", ItemKind::Event));
+        assert_eq!(p("math test fri").kind, ItemKind::Exam);
+        assert_eq!(p("appt w/ advisor").kind, ItemKind::Event);
     }
 }

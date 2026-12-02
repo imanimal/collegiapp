@@ -4,13 +4,14 @@
   const CA = (window.CA = window.CA || {});
   const MIN = 60e3, HR = 36e5, DAY = 864e5;
 
-  const WD = { sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, weds: 3, wednesday: 3,
-    thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6 };
-  const MONTHS = { jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3, may: 4, jun: 5, june: 5,
-    jul: 6, july: 6, aug: 7, august: 7, sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11 };
+  const bare = (o) => Object.assign(Object.create(null), o); // lookups without Object's prototype ("constructor" is a word)
+  const WD = bare({ sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, weds: 3, wednesday: 3,
+    thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6 });
+  const MONTHS = bare({ jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3, may: 4, jun: 5, june: 5,
+    jul: 6, july: 6, aug: 7, august: 7, sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11 });
   const KIND_RULES = [
     [/^(hw\d*|homework\d*|pset\d*|assignment|essay|paper|writeup|pa\d*)$/, "assignment"],
-    [/^(exam|midterm|final|finals|mt\d)$/, "exam"],
+    [/^((exam|midterm|final|finals|test)\d*|mt\d+)$/, "exam"],
     [/^quiz\d*$/, "quiz"],
     [/^lab\d*$/, "lab"],
     [/^(read|reading|ch|chapter)$/, "reading"],
@@ -18,6 +19,7 @@
     [/^oh$/, "office_hours"],
     [/^(buy|pick|return|renew|call|email|print)$/, "errand"],
     [/^(apply|application|internship)$/, "application"],
+    [/^(meeting|mtg|appt|appointment|interview|event)\d*$/, "event"],
   ];
   const KINDS = ["task", "assignment", "exam", "quiz", "lab", "reading", "project", "class", "office_hours", "event", "ticket", "errand", "application", "note", "info"];
   const WORK = ["assignment", "lab", "quiz", "project", "reading"];
@@ -56,14 +58,49 @@
     for (const c of courses) if ((includeExcluded || c.included !== false) && courseKeys(c).has(w)) return c;
     return null;
   }
-  function parseTime(w) {
-    if (w === "noon") return { h: 12, m: 0 };
-    if (w === "midnight") return { h: 23, m: 59 };
-    let m = w.match(/^(\d{1,2})(?::(\d{2}))?(am|pm|a|p)$/);
-    if (m && +m[1] >= 1 && +m[1] <= 12) { let h = +m[1] % 12; if (m[3][0] === "p") h += 12; return { h, m: +(m[2] || 0) }; }
-    m = w.match(/^(\d{1,2}):(\d{2})$/);
-    if (m && +m[1] < 24 && +m[2] < 60) return { h: +m[1], m: +m[2] };
-    return null;
+  // clock readings (quickadd.rs clock): mer is am, pm, colon (2:30, 17:00: as written on its own), fixed (noon,
+  // midnight) or bare (5: only a range places it)
+  function clock(w) {
+    if (w === "noon") return { h: 12, m: 0, mer: "fixed" };
+    if (w === "midnight") return { h: 23, m: 59, mer: "fixed" };
+    const x = String(w).match(/^(\d{1,2})(?::(\d{2}))?(p\.m\.|pm|p|a\.m\.|am|a)?$/);
+    if (!x) return null;
+    const h = +x[1], m = +(x[2] || 0), mer = x[3] ? (x[3][0] === "p" ? "pm" : "am") : x[2] != null ? "colon" : "bare";
+    if (m > 59 || (mer === "colon" ? h > 23 : h < 1 || h > 12)) return null;
+    return { h, m, mer };
+  }
+  const ckTime = (c) => ({ h: c.mer === "am" ? c.h % 12 : c.mer === "pm" ? c.h % 12 + 12 : c.h, m: c.m });
+  const ckLoose = (c) => (c.mer === "bare" || c.mer === "colon") && c.h >= 1 && c.h <= 12; // the other end picks its half of the day
+  const ckHalf = (c, pm) => ({ h: (c.h % 12) + (pm ? 12 : 0), m: c.m });
+  const ckPm = (c) => ckTime(c).h >= 12;
+  const hmin = (t) => t.h * 60 + t.m;
+  function parseTime(w) { const c = clock(w); return c && c.mer !== "bare" ? ckTime(c) : null; }
+  // a range's start and end (quickadd.rs range): 2-3pm, 11-1pm (11 AM), 9:00-5 (9 to 5 PM); two bare numbers are none
+  function range(a, b) {
+    if (!a || !b) return null;
+    const after = (start, pm) => { const e = ckHalf(b, pm); return hmin(e) <= hmin(start) ? ckHalf(b, !pm) : e; };
+    const la = ckLoose(a), lb = ckLoose(b);
+    if (la && lb) return a.mer === "bare" && b.mer === "bare" ? null : [ckTime(a), after(ckTime(a), false)];
+    if (la) { const end = ckTime(b), st = ckHalf(a, ckPm(b)); return [hmin(st) > hmin(end) ? ckHalf(a, !ckPm(b)) : st, end]; }
+    if (lb) return [ckTime(a), after(ckTime(a), ckPm(a))];
+    return [ckTime(a), ckTime(b)];
+  }
+  const rangeWord = (w) => { const i = w.search(/[-\u2013\u2014]/); return i < 0 ? null : range(clock(w.slice(0, i)), clock(w.slice(i + 1))); };
+  const RANGE_WORDS = ["-", "\u2013", "\u2014", "to", "till", "til", "until", "thru", "through"];
+  const LEADS = ["at", "by", "on", "due", "from", "this"]; // they go with the date or time after them
+  const UNITS = bare({ m: 1, min: 1, mins: 1, minute: 1, minutes: 1, h: 60, hr: 60, hrs: 60, hour: 60, hours: 60 });
+  const num = (w) => (/^(?=.*\d)\d*\.?\d*$/.test(w) ? parseFloat(w) : null);
+  // a length for "in" and "for": 2h 30m 1.5h 90min 2hrs, or 2 hours, 45 min, an hour → [minutes, words used]
+  function length(ws) {
+    const a = ws[0]; if (a == null) return null;
+    let mins = parseEst(a), used = 1;
+    if (mins == null) { const x = a.match(/^([\d.]+)([a-z]+)$/); if (x && num(x[1]) != null && UNITS[x[2]]) mins = Math.round(num(x[1]) * UNITS[x[2]]); }
+    if (mins == null) {
+      const n = a === "a" || a === "an" ? 1 : num(a);
+      if (n == null || !UNITS[ws[1]]) return null;
+      mins = Math.round(n * UNITS[ws[1]]); used = 2;
+    }
+    return mins > 0 ? [mins, used] : null;
   }
   function parseEst(s) {
     let m = s.match(/^(\d+(?:\.\d+)?)h(?:(\d+)m?)?$/); if (m) return Math.round(+m[1] * 60 + +(m[2] || 0));
@@ -104,64 +141,118 @@
     return site ? site[1] : host || url;
   }
 
-  /* quick add ─ returns a Draft with typed token spans for highlighting */
+  /* quick add ─ returns a Draft with typed token spans for highlighting (quickadd.rs has the rules) */
+  const DAY_END = { h: 23, m: 59 };
+  const dayNum = (w) => { const x = w.match(/^(\d{1,2})(st|nd|rd|th)?$/); return x && +x[1] >= 1 && +x[1] <= 31 ? +x[1] : null; };
+  const weekendOf = (now) => (new Date(now).getDay() === 0 ? startOfDay(now) : nextWeekday(now, 6, false)); // Sunday counts
+  const ymd = (y, mo, da) => { const d = new Date(y, mo, da); return d.getMonth() === mo && d.getDate() === da ? d.getTime() : null; };
+  function slashDate(w, now) {
+    const x = w.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/); if (!x) return null;
+    if (x[3] == null) return monthDay(+x[1] - 1, +x[2], now);
+    return ymd(+x[3] < 100 ? 2000 + +x[3] : +x[3], +x[1] - 1, +x[2]);
+  }
+  const isoDate = (w) => { const x = w.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/); return x ? ymd(+x[1], +x[2] - 1, +x[3]) : null; };
+  // a when is { day, dt } (a day and the time it means alone), { time }, { range: [start, end] } or { at } (in 2h)
+  function whenMulti(ws, now) {
+    const today = startOfDay(now), day = (t, used) => (t == null ? null : [{ day: t, dt: DAY_END }, used]);
+    const [a, b, c] = ws; if (a == null || b == null) return null;
+    if (a === "next") {
+      if (WD[b] != null) return day(nextWeekday(now, WD[b], true), 2);
+      if (b === "week") return day(addDays(today, 7 - ((new Date(today).getDay() + 6) % 7)), 2);
+      if (b === "weekend") return day(nextWeekday(addDays(weekendOf(now), 1), 6, false), 2);
+    }
+    if (a === "in") {
+      const x = b.match(/^(\d{1,4})([dw])$/); if (x) return day(addDays(today, +x[1] * (x[2] === "w" ? 7 : 1)), 2);
+      if (/^\d{1,4}$/.test(b) && /^(days?|weeks?)$/.test(c || "")) return day(addDays(today, +b * (c[0] === "w" ? 7 : 1)), 3);
+      const l = length(ws.slice(1)); if (l) return [{ at: now + l[0] * MIN }, 1 + l[1]];
+    }
+    if (MONTHS[a] != null && dayNum(b) != null) { const t = monthDay(MONTHS[a], dayNum(b), now); if (t != null) return day(t, 2); }
+    if (dayNum(a) != null && MONTHS[b] != null) { const t = monthDay(MONTHS[b], dayNum(a), now); if (t != null) return day(t, 2); }
+    if (RANGE_WORDS.includes(b)) { const r = range(clock(a), c != null ? clock(c) : null); if (r) return [{ range: r }, 3]; }
+    return null;
+  }
+  function whenSingle(w, now) {
+    const today = startOfDay(now), day = (t) => (t == null ? null : { day: t, dt: DAY_END });
+    switch (w) {
+      case "today": case "tod": case "eod": return day(today);
+      case "tonight": return { day: today, dt: { h: 21, m: 0 } };
+      case "tomorrow": case "tmr": case "tmrw": return day(addDays(today, 1));
+      case "eow": return day(nextWeekday(now, 5, false));
+      case "weekend": return day(weekendOf(now));
+      case "morning": return { time: { h: 9, m: 0 } };
+      case "afternoon": return { time: { h: 14, m: 0 } };
+      case "evening": return { time: { h: 18, m: 0 } };
+    }
+    if (WD[w] != null) return day(nextWeekday(now, WD[w], false));
+    const dt = slashDate(w, now); if (dt != null) return day(dt);
+    const iso = isoDate(w); if (iso != null) return day(iso);
+    const r = rangeWord(w); if (r) return { range: r };
+    const t = parseTime(w); return t ? { time: t } : null;
+  }
   function parseQuick(input, now, courses) {
     const toks = []; const re = /\S+/g; let m;
-    while ((m = re.exec(input))) toks.push({ t: m[0], s: m.index, e: m.index + m[0].length, type: "text" });
+    while ((m = re.exec(input))) {
+      const prev = toks[toks.length - 1];
+      // "5 pm" and "2-3 p.m." read as one word
+      if (prev && /^(am|pm|a\.m\.|p\.m\.)$/i.test(m[0]) && /\d$/.test(prev.t)) { prev.e = m.index + m[0].length; prev.t = input.slice(prev.s, prev.e); continue; }
+      toks.push({ t: m[0], s: m.index, e: m.index + m[0].length, type: "text" });
+    }
+    const low = toks.map((t) => t.t.replace(/\s+/g, "").toLowerCase());
     const d = { title: "", kind: null, course: null, due: null, end: null, est: null, pri: 0, tags: [], location: null, links: [], tokens: toks, whenFree: false, moved: 0 };
-    let date = null, time = null, tonight = false;
-    const today = startOfDay(now);
+    let date = null, time = null, span = null;
+    const apply = (w) => {
+      if (w.day != null) date = w;
+      else if (w.time) time = w.time;
+      else if (w.range) { time = w.range[0]; span = { until: w.range[1] }; }
+      else { const x = new Date(w.at), t = { h: x.getHours(), m: x.getMinutes() }; date = { day: startOfDay(w.at), dt: t }; time = t; }
+    };
+    const wtype = (w) => (w.day != null ? "date" : "time");
     const mark = (i, n, type) => { for (let k = i; k < i + n; k++) toks[k].type = type; };
+    const addTag = (t) => { if (!d.tags.some((x) => x.toLowerCase() === t.toLowerCase())) d.tags.push(t); };
     // rule 0: "note:" "idea:" "jot:" first makes a note, which keeps every word but links, priority, tags and the course
     const note = !!toks[0] && /^(note|idea|jot):$/i.test(toks[0].t);
     if (note) { d.kind = "note"; toks[0].type = "note"; }
     for (let i = note ? 1 : 0; i < toks.length; i++) {
-      const tk = toks[i], w = tk.t.toLowerCase(), nx = toks[i + 1] && toks[i + 1].t.toLowerCase(), nx2 = toks[i + 2] && toks[i + 2].t.toLowerCase();
+      const tk = toks[i], w = low[i];
       const url = linkIn(tk.t); if (url) { d.links.push(url); tk.type = "url"; continue; }
       if (/^!{1,3}$/.test(w)) { d.pri = w.length; tk.type = "priority"; continue; }
       if (!note && w === "whenfree") { d.whenFree = true; tk.type = "whenfree"; continue; }
       if (note) {
         const c = !d.course && findCourse(w, courses);
-        if (c) { d.course = c.id; tk.type = "course"; } else if (/^#[\w-]+$/.test(tk.t)) { if (!d.tags.some((x) => x.toLowerCase() === tk.t.slice(1).toLowerCase())) d.tags.push(tk.t.slice(1)); tk.type = "tag"; }
+        if (c) { d.course = c.id; tk.type = "course"; } else if (/^#[\w-]+$/.test(tk.t)) { addTag(tk.t.slice(1)); tk.type = "tag"; }
         continue;
       }
+      if (w === "asap") { d.pri = 3; tk.type = "priority"; continue; }
       if (w[0] === "~") { const e = parseEst(w.slice(1)); if (e != null) { d.est = e; tk.type = "estimate"; continue; } }
-      if (/^#[\w-]+$/.test(tk.t)) { d.tags.push(tk.t.slice(1)); tk.type = "tag"; continue; }
+      if (/^#[\w-]+$/.test(tk.t)) { addTag(tk.t.slice(1)); tk.type = "tag"; continue; }
       if (/^@\S+$/.test(tk.t)) { d.location = tk.t.slice(1); tk.type = "location"; continue; }
-      if (w === "next" && nx && WD[nx] != null) { date = nextWeekday(now, WD[nx], true); mark(i, 2, "date"); i++; continue; }
-      if (w === "in" && nx) {
-        const mm = nx.match(/^(\d+)(d|w|days?|weeks?)?$/);
-        if (mm) {
-          let unit = mm[2], used = 2;
-          if (!unit && nx2 && /^(d|days?|w|weeks?)$/.test(nx2)) { unit = nx2; used = 3; }
-          if (unit) { date = addDays(today, unit[0] === "w" ? +mm[1] * 7 : +mm[1]); mark(i, used, "date"); i += used - 1; continue; }
-        }
+      if (LEADS.includes(w)) {
+        // "due by fri", "on this fri"
+        let j = i + 1;
+        if (w === "due" && /^(by|on|at)$/.test(low[j] || "")) j++;
+        if (w !== "this" && low[j] === "this") j++;
+        const rest = low.slice(j), one = rest[0] != null && whenSingle(rest[0], now), f = whenMulti(rest, now) || (one ? [one, 1] : null);
+        if (f) { apply(f[0]); mark(i, j - i + f[1], wtype(f[0])); i = j + f[1] - 1; continue; }
       }
-      if (MONTHS[w] != null && nx && /^\d{1,2}(st|nd|rd|th)?$/.test(nx)) { date = monthDay(MONTHS[w], parseInt(nx, 10), now); mark(i, 2, "date"); i++; continue; }
-      if (/^\d{1,2}(st|nd|rd|th)?$/.test(w) && nx && MONTHS[nx] != null) { date = monthDay(MONTHS[nx], parseInt(w, 10), now); mark(i, 2, "date"); i++; continue; }
-      if (w === "at" && nx && parseTime(nx)) { time = parseTime(nx); mark(i, 2, "time"); i++; continue; }
-      let dt = null;
-      if (w === "today" || w === "tod") dt = today;
-      else if (w === "tonight") { dt = today; tonight = true; }
-      else if (w === "tomorrow" || w === "tmr" || w === "tmrw") dt = addDays(today, 1);
-      else if (WD[w] != null) dt = nextWeekday(now, WD[w], false);
-      else if (w === "eod") { dt = today; time = time || { h: 23, m: 59 }; }
-      else if (w === "eow") { dt = nextWeekday(now, 5, false); time = time || { h: 23, m: 59 }; }
-      else if (/^\d{1,2}\/\d{1,2}$/.test(w)) { const [mo, da] = w.split("/").map(Number); if (mo >= 1 && mo <= 12 && da >= 1 && da <= 31) dt = monthDay(mo - 1, da, now); }
-      if (dt != null) { date = dt; tk.type = "date"; continue; }
-      const tm = parseTime(w); if (tm) { time = tm; tk.type = "time"; continue; }
-      const c = !d.course && findCourse(w, courses); if (c) { d.course = c.id; tk.type = "course"; continue; }
-      const k = kindFromWord(w); if (k && !d.kind) { d.kind = k; tk.type = "kindhint"; }
+      const mw = whenMulti(low.slice(i), now); if (mw) { apply(mw[0]); mark(i, mw[1], wtype(mw[0])); i += mw[1] - 1; continue; }
+      if (w === "for") { const l = length(low.slice(i + 1)); if (l) { span = { for: l[0] }; mark(i, 1 + l[1], "estimate"); i += l[1]; continue; } }
+      const c = findCourse(w, courses); if (c) { d.course = c.id; tk.type = "course"; continue; }
+      const sw = whenSingle(w, now); if (sw) { apply(sw); tk.type = wtype(sw); continue; }
+      const k = kindFromWord(w); if (k) { if (!d.kind) d.kind = k; tk.type = "kindhint"; }
     }
-    if (date != null) {
-      const x = new Date(date);
-      if (time) x.setHours(time.h, time.m, 0, 0); else if (tonight) x.setHours(21, 0, 0, 0); else if (d.whenFree) x.setHours(9, 0, 0, 0); else x.setHours(23, 59, 0, 0);
-      d.due = x.getTime();
+    if (date) {
+      const x = new Date(date.day), t = time || (d.whenFree ? { h: 9, m: 0 } : date.dt);
+      x.setHours(t.h, t.m, 0, 0); d.due = x.getTime();
     } else if (time) {
       const x = new Date(now); x.setHours(time.h, time.m, 0, 0); if (x.getTime() <= now) x.setDate(x.getDate() + 1); d.due = x.getTime();
     }
+    // a range's end, or "for" from a start time (one given, or the day came with one: tonight, in 2h)
+    const timed = !!time || (!!date && hmin(date.dt) !== hmin(DAY_END));
+    if (d.due != null && span && span.until) { const e = new Date(d.due); e.setHours(span.until.h, span.until.m, 0, 0); if (e.getTime() <= d.due) e.setDate(e.getDate() + 1); d.end = e.getTime(); }
+    else if (d.due != null && span && timed) d.end = d.due + span.for * MIN;
+    if (span && span.for != null && d.end == null && d.est == null) d.est = span.for;
     d.title = toks.filter((t) => t.type === "text" || t.type === "kindhint").map((t) => t.t).join(" ").trim();
-    d.kind = d.kind || "task";
+    d.kind = d.kind || (d.end != null && !d.whenFree ? "event" : "task");
     return d;
   }
   // whenfree: the nearest slot clear of what holds time (quickadd.rs fit_free / free_slot have the rules)
@@ -200,14 +291,101 @@
   // a parsed draft with whenfree, placed: due = the slot's start, end = its end, moved -1 / 0 / 1, and what was in the way
   function fitFree(d, items, now) {
     if (!d.whenFree) return d;
-    const len = Math.min(720, Math.max(5, d.est || 60)) * MIN, target = d.due != null && d.due > now ? d.due : round5(now, true);
+    // a range or "for" with a time gave the length; else the estimate, an hour without one
+    const len = d.due != null && d.end > d.due ? d.end - d.due : Math.min(720, Math.max(5, d.est || 60)) * MIN, target = d.due != null && d.due > now ? d.due : round5(now, true);
     const busy = busyBlocks(items), r = freeSlot(target, len, busy, now);
     return Object.assign(d, { due: r.start, end: r.start + len, moved: r.moved, target, clash: r.moved ? busy.filter((b) => b.s < target + len && b.e > target).map((b) => b.it) : [] });
   }
+  // this year, or next year when that's more than a week ago; null for a day the month doesn't have
   function monthDay(mo, da, now) {
-    const y = new Date(now).getFullYear(); let t = new Date(y, mo, da).getTime();
-    if (t < startOfDay(now) - 7 * DAY) t = new Date(y + 1, mo, da).getTime();
-    return t;
+    const y = new Date(now).getFullYear(), t = ymd(y, mo, da);
+    return t != null && t < startOfDay(now) - 7 * DAY ? ymd(y + 1, mo, da) : t;
+  }
+
+  /* a picture's text → a quick-add line. The app reads the text with Windows' own OCR on this computer (src-tauri/src/
+     ocr.rs); `lines` are { text, h } in reading order, h the letter height. The title is a Subject: or What: line, else
+     the biggest line that isn't only a date, a time or a label (with the big line under it, for a two-line heading).
+     Then the first upcoming date (one with a time first), its time (a range if a line has one), the place, the class
+     and the links. Returns { line, event } (event: a time but no kind word, so make it an event), or null. */
+  const PIC_LABEL = /^(subject|re|fwd?|what|event|title|topic|when|date|day|time|where|location|room|place|venue|from|to|cc|sent)\s*:\s*/i;
+  const PLACE_WORD = /\b(room|rm|hall|bldg|building|library|center|centre|auditorium|lounge|lobby|cafe|theater|theatre|gym|field|commons|plaza)\b/i;
+  const STUB = /^(to|at|on|by|from|until|till|in|for|is|are|the|and|of|-|–|—)$/i;
+  // "Nov 12, 2027" and "12 November 2027" → 11/12/2027, so the year counts
+  function picYears(t) {
+    const m = (w) => MONTHS[w.toLowerCase()];
+    return t.replace(/\b([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/gi, (x, mo, d, y) => (m(mo) != null ? `${m(mo) + 1}/${d}/${y}` : x))
+      .replace(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\.?,?\s+(\d{4})\b/gi, (x, d, mo, y) => (m(mo) != null ? `${m(mo) + 1}/${d}/${y}` : x));
+  }
+  // OCR punctuation off the words: "Thursday," "Dec." "(1" "ago)"; a.m./p.m., dashes and links stay, and
+  // "11:30 AM-12:00 PM" opens up so its ends read as times
+  function picWords(t) {
+    return t.replace(/\b([ap]\.?m\.?)([-–—])(?=\d)/gi, "$1 $2 ").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').split(/\s+/).map((w) => {
+      if (/^(https?:\/\/|www\.)/i.test(w)) return w;
+      w = w.replace(/^[(\[{"'«]+/, "").replace(/[,;:)\]}"'»!?]+$/, "");
+      return /(^|\d)[ap]\.m\.$/i.test(w) ? w : w.replace(/\.+$/, "");
+    }).filter((w) => w && !/^[^\p{L}\p{N}@\-–—]+$/u.test(w)).join(" ");
+  }
+  function fromPicture(lines, now, courses) {
+    courses = courses || [];
+    const rows = [];
+    (lines || []).forEach((l, i) => {
+      let text = String((l && l.text) || "").trim(), label = "";
+      const lm = text.match(PIC_LABEL); if (lm) { label = lm[1].toLowerCase(); text = text.slice(lm[0].length); }
+      // "Thu, Nov 12 · 2-3:15pm · Phelps 1260": each part is a row of its own
+      const parts = text.split(/\s+[·•|]\s+/);
+      parts.forEach((part, k) => {
+        let t = picWords(picYears(part)), at = "";
+        const ai = t.search(/(^|\s)@\s/); if (ai >= 0) { at = t.slice(ai).replace(/^\s*@\s*/, ""); t = t.slice(0, ai); }
+        const d = parseQuick(t, now, courses), ts = d.tokens;
+        const run = (types) => { const a = ts.findIndex((x) => types.includes(x.type)); if (a < 0) return ""; let b = a; while (ts[b + 1] && types.includes(ts[b + 1].type)) b++; return ts.slice(a, b + 1).map((x) => x.t).join(" "); };
+        const words = ts.filter((x) => x.type === "text" || x.type === "kindhint").map((x) => x.t);
+        const atWords = at ? parseQuick(at, now, courses).tokens.filter((x) => x.type === "text").map((x) => x.t) : [];
+        rows.push({ i, whole: parts.length === 1, h: +(l && l.h) || 0, label: k ? "" : label, raw: part, d, date: run(["date"]), time: run(["time", "estimate"]), words, at: atWords.join(" ") });
+      });
+    });
+    const use = rows.filter((r) => !/^(from|to|cc|sent)$/.test(r.label));
+    const letters = (r) => r.words.join("").replace(/[^\p{L}]/gu, "").length;
+    const today = startOfDay(now), upcoming = (r) => { const t = parseQuick(r.date, now, courses).due; return t != null && t >= today; };
+    const dated = use.filter((r) => r.date);
+    const dateRow = dated.find((r) => r.time && upcoming(r)) || dated.find(upcoming) || dated.find((r) => r.time) || dated[0] || null;
+    const timed = use.filter((r) => r.time);
+    const timeRow = (dateRow && dateRow.time && dateRow) || timed.find((r) => parseQuick(r.time, now, courses).end != null) || timed[0] || null;
+    // the title
+    const isWhen = (r) => /^(when|date|day|time|where|location|room|place|venue)$/.test(r.label);
+    let titleRow = use.find((r) => /^(subject|re|fwd?|what|event|title|topic)$/.test(r.label) && letters(r) >= 2), title = "";
+    if (!titleRow) {
+      const cands = use.filter((r) => !isWhen(r) && letters(r) >= 2 && r.words.length <= 14);
+      titleRow = cands.reduce((b, r) => (!b || r.h > b.h * 1.1 ? r : b), null);
+    }
+    if (titleRow) {
+      const ws = [...titleRow.words];
+      // a heading on two lines: the next whole line, nearly as big, with no date or time
+      for (let k = 1; k <= 2 && titleRow.whole; k++) {
+        const nx = use.find((r) => r.i === titleRow.i + k && r.whole);
+        if (!nx || isWhen(nx) || nx.date || nx.time || !letters(nx) || nx.h < titleRow.h * 0.75 || (ws.join(" ") + nx.words.join(" ")).length > 70) break;
+        ws.push(...nx.words); nx.inTitle = true;
+      }
+      while (ws.length > 1 && STUB.test(ws[ws.length - 1])) ws.pop();
+      title = ws.join(" ");
+      if (title.length > 80) title = title.slice(0, 80).replace(/\s+\S*$/, "");
+    }
+    if (!title && !dateRow && !timeRow) return null;
+    // the place: a Where: line, an "@ place", a short line naming a hall or room, or "in South Hall 6431" in a sentence
+    const isPlace = (t) => PLACE_WORD.test(t) || /^[\p{Lu}][\p{L}-]*(\s+[\p{Lu}][\p{L}-]*)*\s+\d{3,5}[a-z]?$/iu.test(t);
+    let place = (use.find((r) => /^(where|location|room|place|venue)$/.test(r.label) && r.words.length) || {}).words;
+    place = place ? place.join(" ") : (use.find((r) => r.at) || {}).at || "";
+    if (!place) { const r = use.find((x) => x !== titleRow && !x.inTitle && !x.date && !x.time && x.words.length <= 6 && isPlace(x.words.join(" "))); if (r) place = r.words.join(" "); }
+    if (!place) {
+      for (const r of use) {
+        const m = r.raw.match(/\b(?:in|at)\s+((?:\p{Lu}[\p{L}.-]*|\d{2,5}[a-z]?)(?:\s+(?:\p{Lu}[\p{L}.-]*|\d{2,5}[a-z]?)){0,4})/u);
+        if (m && isPlace(m[1])) { place = m[1]; break; }
+      }
+    }
+    const cr = use.find((r) => r.d.course), c = cr && courses.find((x) => x.id === cr.d.course);
+    const links = [...new Set(use.flatMap((r) => r.d.links))].slice(0, 3);
+    const line = [title, c && c.code.replace(/\s+/g, ""), dateRow && dateRow.date, timeRow && timeRow.time, place && "@" + place.replace(/[\s@]+/g, "-"), ...links].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+    const d = parseQuick(line, now, courses);
+    return { line, event: d.kind === "task" && !!timeRow };
   }
 
   /* lifecycle */
@@ -372,6 +550,6 @@
     return i === q.length ? sc : 0;
   }
 
-  CA.E = { MIN, HR, DAY, parseQuick, linkIn, linksIn, linkLabel, fitFree, freeSlot, busyBlocks, parseFilter, matchItem, score, rank, scoreCells, isOpen, isOverdue, isSection, ACTIONABLE, SCHEDULED, findCourse,
+  CA.E = { MIN, HR, DAY, parseQuick, fromPicture, linkIn, linksIn, linkLabel, fitFree, freeSlot, busyBlocks, parseFilter, matchItem, score, rank, scoreCells, isOpen, isOverdue, isSection, ACTIONABLE, SCHEDULED, findCourse,
     fmtDur, fmtClock, fmtTime, fmtTime24, fmtDay, fmtDue, fmtRel, bucket, BUCKETS, fuzzy, startOfDay, endOfDay, addDays, DN, MN };
 })();

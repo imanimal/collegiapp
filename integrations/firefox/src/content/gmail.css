@@ -1,0 +1,125 @@
+/* Collegiapp for Firefox: Gmail. Colours are the theme's --pc-* tokens (gmail.js paints them on <html>, from
+   ../collegiapp/docs/THEMES.md); the look follows Collegiapp's UI kit (docs/UIKit/README.md): Pocket gets raised keys,
+   a graphite label band and an LCD mark, Standard is flat with hairlines. Everything of ours is .cf-*; Gmail's own
+   parts are only touched under html[data-cf-on] (the "Gmail look" setting). */
+
+/* ───────── the bar under an email's subject ───────── */
+.cf-bar {
+  --cf-ui: "CF Space Grotesk", "Space Grotesk", system-ui, sans-serif;
+  --cf-mono: "CF Space Mono", "Space Mono", ui-monospace, monospace;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin: 6px 0 10px; padding: 6px 8px; max-width: 100%; box-sizing: border-box;
+  background: var(--pc-surface, #f6f3ec); color: var(--pc-text2, #4a453c);
+  border: 1px solid var(--pc-line, #d3ccbd); border-radius: 12px;
+  font: 500 13px/1.3 var(--cf-ui); letter-spacing: 0;
+}
+html[data-cf-look="pocket"] .cf-bar { box-shadow: 0 2px 0 var(--pc-line, #d3ccbd), 0 6px 16px rgba(0, 0, 0, .06); }
+.cf-bar * { box-sizing: border-box; font-family: inherit; }
+.cf-mark {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; flex: none;
+  background: var(--pc-disp-bg, #b1bd93); color: var(--pc-disp-fg, #1f2a17);
+  font: 800 15px/1 var(--cf-mono); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25);
+}
+html[data-cf-look="standard"] .cf-mark { background: var(--pc-accent); color: var(--pc-on-accent); box-shadow: none; border-radius: 5px; }
+.cf-name { font: 700 11px/1 var(--cf-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--pc-text3, #6a645a); margin: 0 4px 0 2px; }
+.cf-key {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; margin: 0;
+  border: 0; border-radius: 9px; cursor: pointer; white-space: nowrap;
+  background: var(--pc-surface2, #ebe7dd); color: var(--pc-text, #1b1915);
+  font: 600 13px/1 var(--cf-ui);
+  box-shadow: 0 0 0 1px var(--pc-line, #d3ccbd), 0 2px 0 var(--pc-line, #d3ccbd);
+  transition: transform .06s, box-shadow .06s;
+}
+.cf-key svg { width: 14px; height: 14px; flex: none; }
+.cf-key:hover { filter: brightness(.97); }
+.cf-key:active { transform: translateY(2px); box-shadow: 0 0 0 1px var(--pc-line, #d3ccbd); }
+.cf-key:focus-visible { outline: 2px solid var(--pc-accent, #ff5b1f); outline-offset: 2px; }
+.cf-key.cf-primary { background: var(--pc-accent, #ff5b1f); color: var(--pc-on-accent, #1b1915); box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 2px 0 rgba(0, 0, 0, .3); }
+.cf-key.cf-ghost { background: transparent; box-shadow: none; color: var(--pc-text2); }
+html[data-cf-look="standard"] .cf-key { box-shadow: 0 0 0 1px var(--pc-line); border-radius: 6px; }
+html[data-cf-look="standard"] .cf-key:active { transform: none; }
+html[data-cf-look="standard"] .cf-key.cf-primary { box-shadow: none; }
+.cf-bar.cf-busy .cf-key { opacity: .6; pointer-events: none; }
+.cf-msg { flex: 1 1 140px; min-width: 0; padding: 0 4px; color: var(--pc-text3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-msg[data-kind="ok"] { color: var(--pc-ok, #2e7d32); }
+.cf-msg[data-kind="bad"] { color: var(--pc-bad, #c8341b); white-space: normal; }
+.cf-task { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 4px; }
+.cf-task[hidden] { display: none; }
+.cf-in {
+  flex: 1 1 260px; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: 8px;
+  background: var(--pc-bg2, #fbf9f4); color: var(--pc-text, #1b1915); font: 500 14px/1 var(--cf-ui);
+  box-shadow: inset 0 0 0 1px var(--pc-line, #d3ccbd), inset 0 2px 2px rgba(0, 0, 0, .06);
+}
+.cf-in:focus { outline: 2px solid var(--pc-accent, #ff5b1f); outline-offset: 0; }
+.cf-hint { flex: 1 0 100%; color: var(--pc-text3); font-size: 12px; }
+.cf-hint code { font: 12px var(--cf-mono); background: var(--pc-surface2); padding: 1px 4px; border-radius: 4px; color: var(--pc-text2); }
+
+/* ───────── the focus veil ───────── */
+html[data-cf-focus] div[role="main"] .ae4,
+html[data-cf-focus] div[role="main"] table.zt { visibility: hidden !important; }
+#cf-veil { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; pointer-events: none; }
+.cf-veil-card {
+  pointer-events: auto; max-width: min(360px, calc(100vw - 32px)); padding: 18px 20px; text-align: center;
+  background: var(--pc-surface, #f6f3ec); color: var(--pc-text2, #4a453c); border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--pc-line, #d3ccbd), 0 2px 0 var(--pc-line, #d3ccbd), 0 24px 60px rgba(0, 0, 0, .18);
+  font: 500 14px/1.45 "CF Space Grotesk", system-ui, sans-serif;
+}
+.cf-veil-card p { margin: 10px 0 14px; }
+.cf-lcd {
+  display: inline-block; padding: 6px 12px; border-radius: 6px; background: var(--pc-disp-bg, #b1bd93); color: var(--pc-disp-fg, #1f2a17);
+  font: 700 12px/1 "CF Space Mono", monospace; text-transform: uppercase; letter-spacing: .08em; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .3);
+}
+
+/* ───────── Gmail in your theme ─────────
+   recolor.js turns every colour Gmail paints into the theme's (under html[data-cf-on], set by gmail.js). This adds the
+   Pocket parts on top: the type, Compose as the region's one orange key, the open folder as a graphite band, a recessed
+   search well, the main panel as a module, and in a dark theme each email on a paper card. Class names are Gmail's
+   (checked against the live app, 2026-11). */
+html[data-cf-on][data-cf-look="pocket"] body,
+html[data-cf-on][data-cf-look="pocket"] .aeN,
+html[data-cf-on][data-cf-look="pocket"] .zA,
+html[data-cf-on][data-cf-look="pocket"] .aKz,
+html[data-cf-on][data-cf-look="pocket"] .G-atb,
+html[data-cf-on][data-cf-look="pocket"] form[role="search"] input,
+html[data-cf-on][data-cf-look="pocket"] h2.hP,
+html[data-cf-on][data-cf-look="pocket"] .gD { font-family: "CF Space Grotesk", "Space Grotesk", system-ui, sans-serif !important; }
+
+/* the Gmail wordmark is a picture too: Google's own dark and light versions, swapped to match the theme */
+html[data-cf-on][data-cf-scheme="dark"] img[src*="logo_gmail_lockup_default"] { content: url("https://ssl.gstatic.com/ui/v1/icons/mail/rfr/logo_gmail_lockup_dark_2x_r7.png"); }
+html[data-cf-on][data-cf-scheme="light"] img[src*="logo_gmail_lockup_dark"] { content: url("https://ssl.gstatic.com/ui/v1/icons/mail/rfr/logo_gmail_lockup_default_2x_r7.png"); }
+
+/* Compose */
+html[data-cf-on] .T-I.T-I-KE.L3 {
+  background: var(--pc-accent) !important; color: var(--pc-on-accent) !important; font-weight: 700 !important; border-radius: 12px !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 3px 0 rgba(0, 0, 0, .3), 0 6px 12px rgba(0, 0, 0, .12) !important;
+}
+html[data-cf-on] .T-I.T-I-KE.L3:active { transform: translateY(3px); box-shadow: 0 0 0 1px rgba(0, 0, 0, .25) !important; }
+html[data-cf-on] .T-I.T-I-KE.L3::before { filter: none !important; } /* the pencil stays dark on the key */
+html[data-cf-on][data-cf-look="standard"] .T-I.T-I-KE.L3 { box-shadow: none !important; border-radius: 8px !important; }
+
+/* the open folder */
+html[data-cf-on][data-cf-look="pocket"] .TO.nZ { background: var(--pc-chrome-bg) !important; }
+html[data-cf-on][data-cf-look="pocket"] .TO.nZ * { color: var(--pc-chrome-fg) !important; }
+/* its icon is a picture: Gmail's light theme draws it dark, so it turns light on the band */
+html[data-cf-on][data-cf-look="pocket"][data-cf-gmail="light"] .TO.nZ .qj { filter: invert(1) !important; }
+html[data-cf-on][data-cf-look="pocket"][data-cf-gmail="dark"] .TO.nZ .qj { filter: none !important; }
+
+/* search: a recessed well */
+html[data-cf-on] form[role="search"] {
+  background: var(--pc-bg2) !important; border-radius: 12px !important;
+  box-shadow: inset 0 0 0 1px var(--pc-line), inset 0 2px 3px rgba(0, 0, 0, .08) !important;
+}
+
+/* the main panel: a module on the device body */
+html[data-cf-on][data-cf-look="pocket"] .nH.bkK > .nH { border-radius: 14px !important; box-shadow: 0 0 0 1px var(--pc-line), 0 2px 0 var(--pc-line) !important; }
+
+/* the list: unread mail gets a bar of accent */
+html[data-cf-on] tr.zA.zE { box-shadow: inset 3px 0 0 var(--pc-accent), inset 0 -1px 0 var(--pc-line) !important; }
+
+/* an open email in a dark theme: emails are written for white paper, so each sits on a paper card with the light
+   tokens back (Gmail's own text inside reads them) */
+html[data-cf-on][data-cf-scheme="dark"] .ii.gt {
+  --pc-bg: #fbf9f4; --pc-bg2: #fbf9f4; --pc-surface: #fbf9f4; --pc-surface2: #ebe7dd; --pc-line: #d3ccbd;
+  --pc-text: #1b1915; --pc-text2: #4a453c; --pc-text3: #6a645a; --pc-acc2: #2f6fde; --cf-icon-flip: none;
+  background: #fbf9f4 !important; color: #1b1915 !important; border-radius: 10px; padding: 12px 14px !important;
+}

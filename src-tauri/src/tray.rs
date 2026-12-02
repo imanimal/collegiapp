@@ -102,7 +102,10 @@ fn on_menu(app: &AppHandle, id: &str) {
                 .settings
                 .focus_blocklist
                 .clone();
-            match app.state::<FocusManager>().start(app, 25, level, blocklist) {
+            match app
+                .state::<FocusManager>()
+                .start(app, 25, level, blocklist, None)
+            {
                 Ok(_) => notify(app, "Focus: 25 minutes", &format!("{level:?} mode is on.")),
                 Err(e) => notify(app, "Focus", &e),
             }
@@ -187,7 +190,9 @@ pub fn island_menu(app: &AppHandle) -> tauri::Result<()> {
         let left = (focus.remaining_secs.max(0) + 59) / 60;
         menu.append(&off(format!("Focus · {left} min left"))?)?;
         menu.append(&item_of("island-focus-more".into(), "Add 5 minutes")?)?;
-        if focus.can_end_freely {
+        if focus.cancellable {
+            menu.append(&item_of("island-focus-end".into(), "Cancel focus")?)?;
+        } else if focus.can_end_freely {
             menu.append(&item_of("island-focus-end".into(), "End focus")?)?;
         } else {
             menu.append(&item_of("show".into(), "Show the focus screen")?)?;
@@ -281,6 +286,33 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// Show the main window and pull it in front of whatever has the screen, for a timer that
+/// ran out while you were elsewhere. Windows only lets the foreground app hand out focus, so
+/// the window goes always-on-top for a moment, which puts it on top either way.
+pub fn bring_forward(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_always_on_top(true);
+        let _ = w.set_focus();
+        let _ = w.set_always_on_top(false);
+    }
+}
+
+/// Show the island (placing it the first time) without hiding it when it's already up.
+pub fn show_island(app: &AppHandle) -> tauri::Result<()> {
+    let Some(win) = app.get_webview_window("island") else {
+        return Ok(());
+    };
+    if !ISLAND_PLACED.swap(true, Ordering::SeqCst) {
+        place_island(&win);
+    }
+    win.show()?;
+    let _ = win.set_always_on_top(true);
+    crate::presence::refresh(app);
+    Ok(())
+}
+
 /// Show + focus the main window and tell it to open quick add ("quickadd" event).
 pub fn open_quick_add(app: &AppHandle) {
     show_main(app);
@@ -297,12 +329,7 @@ pub fn toggle_island(app: &AppHandle) -> tauri::Result<bool> {
         win.hide()?;
         return Ok(false);
     }
-    if !ISLAND_PLACED.swap(true, Ordering::SeqCst) {
-        place_island(&win);
-    }
-    win.show()?;
-    let _ = win.set_always_on_top(true);
-    crate::presence::refresh(app);
+    show_island(app)?;
     Ok(true)
 }
 
@@ -310,9 +337,9 @@ pub fn toggle_island(app: &AppHandle) -> tauri::Result<bool> {
 fn place_island(win: &WebviewWindow) {
     if let Ok(Some(m)) = win.primary_monitor() {
         let scale = m.scale_factor();
-        let w = (380.0 * scale) as i32;
+        let w = (400.0 * scale) as i32;
         let x = m.position().x + (m.size().width as i32 - w) / 2;
-        let y = m.position().y + (10.0 * scale) as i32;
+        let y = m.position().y + (6.0 * scale) as i32;
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
 }

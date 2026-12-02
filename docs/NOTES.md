@@ -14,13 +14,13 @@ A note is an Item like everything else on the list: kind `note`, with a title an
 | quick add → Tab → **List** | a checklist note, one item per line. Mod+Enter saves; Shift+Mod+Enter saves and opens it. |
 | `note: …`, `idea: …` or `jot: …` at the start of quick add | a note with that title (the quick-add grammar's rule 0). |
 | `W` / `Shift+W` | a new note / a new checklist in the full editor. |
-| `−` | the Notes view. |
+| the Notes key in the top bar or on the deck, or its number (`7` at first) | the Notes view. |
 
 In quick add, Tab moves between Item, Jot and List.
 
 ## The Notes view
 
-The Notes view (`−`, query `is:open kind:note`, newest edit first) shows notes as cards with a preview and checklist progress.
+The Notes view (query `is:open kind:note`, newest edit first) shows notes as cards with a preview and checklist progress.
 
 - **Pinned:** a pinned note carries the tag `pinned` and sits first.
 - **Archived:** archiving marks a note done, and the Done view keeps it.
@@ -28,7 +28,7 @@ The Notes view (`−`, query `is:open kind:note`, newest edit first) shows notes
 
 ## The editor
 
-The editor is a sheet over the screen with the page centred. The title is the note's own field. The toolbar groups and their keys:
+The editor is a sheet over the screen with the page centred. Close, `Esc` or a click on the dimmed screen beside the sheet closes it (the same goes for every dialog). The title is the note's own field. The toolbar groups and their keys:
 
 | group | tools |
 |---|---|
@@ -69,6 +69,8 @@ The editor is a sheet over the screen with the page centred. The title is the no
 **Paste and links.**
 
 - Paste goes through Markdown, so a page or document keeps its headings, lists, links and emphasis but nothing the note can't hold.
+- Pasting a picture (a screenshot, an image copied from a page) or dropping image files puts each one where the caret is, on a line of its own at the size it had on screen. It's stored in the note like a drawing, shrunk so it syncs: at most 1600 px on its longer side, PNG while that stays small (screenshots keep sharp text), else JPEG, and smaller again until it's under about 350 KB. Click it for the same tools a drawing has. A small GIF keeps its frames.
+- Dropping a Markdown, text, HTML or Word file puts its text where it lands.
 - `Mod+click` opens a link.
 
 ## Drawings

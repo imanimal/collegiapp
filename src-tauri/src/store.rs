@@ -285,7 +285,7 @@ impl AppState {
     }
 
     /// Stamp the synced settings and courses that changed (cloud.rs sends them), then write
-    /// atomically: temp file + rename.
+    /// atomically: temp file + rename, and tell sync.
     pub fn save(&mut self) -> Result<(), String> {
         let d = &mut self.data;
         let current = d.synced_values();
@@ -296,7 +296,10 @@ impl AppState {
             Utc::now(),
             &d.device_id,
         );
-        write_atomic(&self.path, &self.data)
+        write_atomic(&self.path, &self.data)?;
+        // sync pushes what changed once the writes settle (cloud.rs)
+        crate::cloud::local_change();
+        Ok(())
     }
 
     pub fn device_id(&self) -> String {

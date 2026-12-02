@@ -1,28 +1,31 @@
 //! Sync across devices through Firebase (the built-in project or your own, on the free Spark plan,
 //! no server of ours): Google sign-in on the web app's link page, handed back to a loopback address, then
-//! Firestore over REST with the system curl. Setup is in docs/SYNC.md.
+//! writes to Firestore over REST with the system curl and reads on a Listen stream. Setup is in
+//! docs/SYNC.md.
 //!
 //! One document per Item at `users/{uid}/items/{id}`: `j` is the Item's JSON, `c` its course's
 //! (so a device without that course can add it), `d` the device that wrote it and `s` the
-//! server's time of the write. A pull asks for what was written after the newest `s` it has seen,
-//! so device clocks never hide a change. Merging is the core's last-write-wins
+//! server's time of the write. The stream asks for what was written after the newest `s` this
+//! device has seen, so device clocks never hide a change. Merging is the core's last-write-wins
 //! (`collegiapp_core::sync`), and imported items already share their id on every device
 //! (`stable_id`), so two devices reading the same feed meet on one document.
 //!
-//! Every 5 s the loop looks for local changes (an item whose `updated_at` isn't the version this
-//! device last pushed or pulled) and it pulls every 60 s while the window is in front, every 10
-//! min otherwise (an empty pull is still a read, and the free plan's reads are the whole
-//! project's), so coming back to the window pulls within 5 s. A cycle pulls first, then pushes what's
-//! newer here, so an offline edit never overwrites a newer one from another device. A deletion
-//! pulled from another device puts the local version in the trash. The sample item never syncs.
+//! Everything comes from events, never a timer that looks for changes. Remote changes arrive on a
+//! Firestore Listen stream (listen.rs) on the items and the settings document, with resume tokens so
+//! a reconnect only reads what changed. A push runs when the stream has caught up after connecting
+//! (so an offline edit never overwrites a newer one from another device), on Sync now, and 3 s after
+//! the store's last write (`local_change`), so typing in a note pushes once it settles. Pushes wait
+//! while the stream isn't live. A push sends each item whose `updated_at` isn't the version this
+//! device last pushed or pulled. A deletion pulled from another device puts the local version in the
+//! trash. The sample item never syncs.
 //!
 //! Settings that follow you (the look, the calendar feed links, the Google class picks:
 //! `Settings::synced` in store.rs) and the courses, each as "course.<id>" (null once deleted),
 //! are one more document, `users/{uid}/meta/settings`: `j` the core's `SyncedSettings` as JSON
 //! (each key with its value and the time and device of its last change), `d` and `s` as above.
-//! Each cycle reads it before the items, merges it key by key (`merge_settings`, later change
-//! wins) and writes it back when this device has something newer. The store stamps a key when
-//! it changes here, so a new device's defaults never win over the account's. A course with a
+//! The stream brings it like an item and it's merged key by key (`merge_settings`, later change
+//! wins). A push with a setting newer here reads it once more, merges and writes it back. The
+//! store stamps a key when it changes here, so a new device's defaults never win over the account's. A course with a
 //! key there comes only from there, never from an item's `c` again, so an edit or a delete made
 //! elsewhere sticks.
 //!
@@ -36,10 +39,10 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use collegiapp_core::{merge_settings, Course, Item, SyncedSettings};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
@@ -50,14 +53,11 @@ use uuid::Uuid;
 use crate::store::{lock, SharedState};
 
 const PUSH_BATCH: usize = 200;
-/// Bigger than a push batch, so a full page always holds more than one write time (see `trim_page`).
-const PULL_PAGE: usize = 300;
-const PULL_EVERY: Duration = Duration::from_secs(60);
-/// While the main window isn't focused (in the tray, minimized or behind another app).
-const PULL_AWAY: Duration = Duration::from_secs(600);
-const RETRY_AFTER: Duration = Duration::from_secs(60);
-/// A local change waits this long, so typing in a note pushes once it settles.
-const SETTLE: i64 = 3;
+/// A push waits this long after the store's last write, so typing in a note pushes once it settles.
+const SETTLE: Duration = Duration::from_secs(3);
+/// A resume token older than this is dropped: Firestore bills a resume after 30 minutes as a new
+/// query, and a new one from the newest write time reads the same documents (listen.rs).
+const RESUME_FOR: chrono::Duration = chrono::Duration::minutes(25);
 /// Firestore's limit is 1 MiB a document; an item past this stays on this device.
 const MAX_DOC: usize = 900_000;
 
@@ -139,6 +139,20 @@ struct Marks {
     pushed: BTreeMap<Uuid, DateTime<Utc>>,
     /// The newest setting change in the settings document as far as this device knows.
     settings: Option<DateTime<Utc>>,
+    /// Where the Listen stream resumes.
+    listen: Option<ListenMarks>,
+}
+
+/// The Listen stream's resume tokens (hex) and the items query they belong to.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+struct ListenMarks {
+    items: String,
+    settings: String,
+    /// The items query's `s > since`.
+    since: Option<DateTime<Utc>>,
+    /// When the tokens were saved.
+    at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -162,6 +176,8 @@ pub struct CloudStatus {
     pub signed_in: bool,
     pub signing_in: bool,
     pub busy: bool,
+    /// The Listen stream is connected and caught up; signed in and not live is reconnecting.
+    pub live: bool,
     pub email: Option<String>,
     pub project_id: String,
     /// The project is the built-in one (cloud-config.js), not one set in the Sync dialog.
@@ -181,12 +197,18 @@ struct Inner {
     session: Option<Session>,
     token: Option<(String, Instant)>,
     signing_in: bool,
+    /// A push is running.
     busy: bool,
+    /// Signed in here and the stream hasn't sent its first snapshot yet.
+    catching_up: bool,
+    live: bool,
     last_sync: Option<DateTime<Utc>>,
+    /// The last push's error.
     error: Option<String>,
-    /// The last good cycle's time; none pulls at the next tick.
-    last_pull: Option<Instant>,
-    next_try: Instant,
+    /// Why the stream keeps failing, until it's live again.
+    listen_error: Option<String>,
+    /// Moves on with each sign-in and sign-out, so a stream or push of the old account stops.
+    era: u64,
 }
 
 impl Inner {
@@ -220,17 +242,53 @@ impl Inner {
     }
 
     /// Forget the account here: the session, the token and what was synced (a new sign-in,
-    /// maybe to another account, starts from a full pull).
+    /// maybe to another account, starts from a full first snapshot).
     fn sign_out(&mut self) {
         self.session = None;
         self.token = None;
         self.saved.marks = Marks::default();
+        self.live = false;
+        self.catching_up = false;
+        self.listen_error = None;
+        self.era += 1;
         self.write_session();
         self.write_saved();
     }
 }
 
-pub struct Cloud(Mutex<Inner>);
+pub struct Cloud {
+    inner: Mutex<Inner>,
+    /// Held by a push for its whole run and by the stream while it applies a snapshot, so a pulled
+    /// item never lands between a push reading an item and marking it.
+    sync: Mutex<()>,
+    /// The Listen stream's task (listen.rs).
+    pub(crate) task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// Wakes a stream that's waiting to reconnect (Sync now).
+    pub(crate) kick: tokio::sync::Notify,
+}
+
+/// When the next push is due; the push worker sleeps on `WAKE` until then. Static so the store
+/// can ask for one from `save` (`local_change`).
+static DUE: Mutex<Option<Instant>> = Mutex::new(None);
+static WAKE: Condvar = Condvar::new();
+
+/// Ask for a push after `delay`. A later request with a delay pushes a waiting one back (the
+/// debounce); one that's due already stays due.
+fn request(delay: Duration) {
+    let now = Instant::now();
+    let mut due = DUE.lock().unwrap_or_else(|e| e.into_inner());
+    *due = match *due {
+        Some(t) if t <= now => Some(t),
+        _ => Some(now + delay),
+    };
+    WAKE.notify_one();
+}
+
+/// The store was written: push once it settles. A write that leaves nothing to push (a pull's own
+/// save) finds nothing and sends nothing.
+pub fn local_change() {
+    request(SETTLE);
+}
 
 impl Cloud {
     pub fn load(store_path: &Path) -> Cloud {
@@ -242,27 +300,103 @@ impl Cloud {
         let saved = read("cloud.json")
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
-        let session = read("cloud.session").and_then(|t| serde_json::from_str(&t).ok());
-        let now = Instant::now();
-        Cloud(Mutex::new(Inner {
-            dir,
-            saved,
-            built_in: built_in(),
-            link: None,
-            session,
-            token: None,
-            signing_in: false,
-            busy: false,
-            last_sync: None,
-            error: None,
-            last_pull: None,
-            next_try: now,
-        }))
+        let session: Option<Session> =
+            read("cloud.session").and_then(|t| serde_json::from_str(&t).ok());
+        Cloud {
+            inner: Mutex::new(Inner {
+                dir,
+                saved,
+                built_in: built_in(),
+                link: None,
+                catching_up: session.is_some(),
+                session,
+                token: None,
+                signing_in: false,
+                busy: false,
+                live: false,
+                last_sync: None,
+                error: None,
+                listen_error: None,
+                era: 0,
+            }),
+            sync: Mutex::new(()),
+            task: Mutex::new(None),
+            kick: tokio::sync::Notify::new(),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// The era of the signed-in account, or None when signed out.
+    pub(crate) fn signed_in_era(&self) -> Option<u64> {
+        let c = self.lock();
+        c.session
+            .as_ref()
+            .filter(|_| c.config().ready())
+            .map(|_| c.era)
+    }
+
+    /// Where a new stream for `era` starts. None when the account changed. Tokens older than
+    /// `RESUME_FOR` are dropped and the items query starts at the newest write time seen.
+    pub(crate) fn listen_start(&self, era: u64) -> Option<crate::listen::Start> {
+        let mut c = self.lock();
+        let s = c.session.as_ref().filter(|_| c.era == era)?;
+        let uid = s.uid.clone();
+        let project = c.config().project_id.clone();
+        let marks = &mut c.saved.marks;
+        let fresh = marks
+            .listen
+            .as_ref()
+            .is_some_and(|l| l.at.is_some_and(|t| Utc::now() - t < RESUME_FOR));
+        if !fresh {
+            marks.listen = Some(ListenMarks {
+                since: marks.last_pull,
+                ..Default::default()
+            });
+        }
+        let l = marks.listen.clone().unwrap_or_default();
+        Some(crate::listen::Start {
+            project,
+            uid,
+            since: l.since,
+            items: from_hex(&l.items).unwrap_or_default(),
+            settings: from_hex(&l.settings).unwrap_or_default(),
+        })
+    }
+
+    /// The stream of `era` ended: not live, with `error` to show if any. `expired` drops the ID
+    /// token so the reconnect gets a new one. False when the account changed.
+    pub(crate) fn lost(&self, era: u64, error: Option<String>, expired: bool) -> bool {
+        let mut c = self.lock();
+        if c.era != era || c.session.is_none() {
+            return false;
+        }
+        c.live = false;
+        if error.is_some() {
+            c.listen_error = error;
+            c.catching_up = false;
+        }
+        if expired {
+            c.token = None;
+        }
+        true
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn from_hex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 fn syncs(it: &Item) -> bool {
@@ -292,124 +426,157 @@ fn status(app: &AppHandle) -> CloudStatus {
         configured: c.config().ready(),
         signed_in: c.session.is_some(),
         signing_in: c.signing_in,
-        busy: c.busy,
+        busy: c.busy || c.catching_up,
+        live: c.live,
         email: c.session.as_ref().map(|s| s.email.clone()),
         project_id: c.config().project_id.clone(),
         built_in: !c.saved.config.ready() && c.built_in.ready(),
         last_sync: c.last_sync,
-        error: c.error.clone(),
+        error: c.error.clone().or_else(|| c.listen_error.clone()),
         pending,
     }
 }
 
-fn emit(app: &AppHandle) {
+pub(crate) fn emit(app: &AppHandle) {
     let _ = app.emit("cloud", status(app));
 }
 
-// ---- the loop --------------------------------------------------------------------------
+// ---- the push worker -------------------------------------------------------------------
 
-/// Start the sync loop (desktop; set up after the store is managed).
+/// Start the push worker (desktop; set up after the store is managed) and, if signed in, the
+/// Listen stream. The stream's first snapshot asks for the first push.
 #[cfg(desktop)]
 pub fn start(app: AppHandle) {
+    let worker = app.clone();
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(5));
-        if due(&app) {
-            cycle(&app);
+        {
+            let mut due = DUE.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                match *due {
+                    None => due = WAKE.wait(due).unwrap_or_else(|e| e.into_inner()),
+                    Some(t) => {
+                        let now = Instant::now();
+                        if t <= now {
+                            break;
+                        }
+                        due = WAKE
+                            .wait_timeout(due, t - now)
+                            .map(|(g, _)| g)
+                            .unwrap_or_else(|e| e.into_inner().0);
+                    }
+                }
+            }
+            *due = None;
         }
+        cycle(&worker);
     });
+    crate::listen::start(&app);
 }
 
-/// The main window has the focus. Asked before taking the cloud lock: a window's state comes from
-/// the main thread, which may be waiting on that lock in a command.
-fn in_front(app: &AppHandle) -> bool {
-    app.get_webview_window("main")
-        .is_some_and(|w| w.is_focused().unwrap_or(false))
-}
-
-fn due(app: &AppHandle) -> bool {
-    let every = if in_front(app) { PULL_EVERY } else { PULL_AWAY };
-    let cloud = app.state::<Cloud>();
+/// Something here is newer than the server's: an item, or a setting.
+fn waiting(app: &AppHandle, cloud: &Cloud) -> bool {
     let c = cloud.lock();
-    let now = Instant::now();
-    if c.session.is_none() || !c.config().ready() || c.busy || c.signing_in || now < c.next_try {
-        return false;
-    }
-    if c.last_pull.is_none_or(|t| now >= t + every) {
-        return true;
-    }
     let st = app.state::<SharedState>();
     let g = lock(&st);
-    let settled = Utc::now() - chrono::Duration::seconds(SETTLE);
     let seen = c.saved.marks.settings;
-    let waiting = unpushed(&g.data.items, &c.saved.marks).any(|it| it.updated_at <= settled)
+    unpushed(&g.data.items, &c.saved.marks).next().is_some()
         || g.data
             .synced
             .values()
-            .any(|s| seen.is_none_or(|t| s.at > t) && s.at <= settled);
-    waiting
+            .any(|s| seen.is_none_or(|t| s.at > t))
 }
 
 fn cycle(app: &AppHandle) {
     let cloud = app.state::<Cloud>();
+    let era = {
+        let c = cloud.lock();
+        // not caught up: the stream asks for a push once it is
+        if c.session.is_none() || !c.config().ready() || c.signing_in || !c.live {
+            return;
+        }
+        c.era
+    };
+    if !waiting(app, &cloud) {
+        return;
+    }
     cloud.lock().busy = true;
     emit(app);
-    let r = run(app, &cloud);
+    let r = run(app, &cloud, era);
     {
         let mut c = cloud.lock();
         c.busy = false;
-        let now = Instant::now();
-        match r {
-            Ok(()) => {
-                c.error = None;
-                c.last_sync = Some(Utc::now());
-                c.last_pull = Some(now);
+        if c.era == era {
+            match r {
+                Ok(()) => {
+                    c.error = None;
+                    c.last_sync = Some(Utc::now());
+                }
+                // tried again at the next change, Sync now, or when the stream reconnects
+                Err(e) => c.error = Some(e),
             }
-            Err(e) => {
-                c.error = Some(e);
-                c.next_try = now + RETRY_AFTER;
-            }
+            c.write_saved();
         }
-        c.write_saved();
     }
     emit(app);
 }
 
-fn run(app: &AppHandle, cloud: &Cloud) -> Result<(), String> {
+fn run(app: &AppHandle, cloud: &Cloud, era: u64) -> Result<(), String> {
+    let _sync = cloud.sync.lock().unwrap_or_else(|e| e.into_inner());
     let (cfg, session) = {
         let c = cloud.lock();
-        (
-            c.config().clone(),
-            c.session.clone().ok_or("Not signed in.")?,
-        )
+        if c.era != era {
+            return Err(STALE.into());
+        }
+        (c.config().clone(), c.session.clone().ok_or(STALE)?)
     };
-    let token = id_token(app, cloud, &cfg, &session)?;
+    let token = id_token(app, cloud, &cfg, &session, era)?;
     let root = format!("projects/{}/databases/(default)/documents", cfg.project_id);
-    // the courses before the items, so a new device takes the account's and not the items'
-    // older copies; its error waits until the items are through, so a project whose rules
-    // predate the settings document still syncs them
-    let settings = sync_settings(app, cloud, &token, &root, &session.uid);
-    pull(
-        app,
-        cloud,
-        &token,
-        &format!("{API}/{root}/users/{}", session.uid),
-    )?;
-    push(app, cloud, &token, &root, &session.uid)?;
+    // its error waits until the items are through, so a project whose rules predate the settings
+    // document still syncs them
+    let settings = push_settings(app, cloud, &token, &root, &session.uid);
+    push(app, cloud, &token, &root, &session.uid, era)?;
     settings
 }
 
 const API: &str = "https://firestore.googleapis.com/v1";
 
-/// A Firebase ID token, refreshed when it has less than 5 minutes left.
+/// What a run returns when the account changed under it.
+pub(crate) const STALE: &str = "The account changed.";
+
+/// What the app says when Google turned the saved session down.
+pub(crate) const SIGNED_OUT: &str = "Signed out: sign in with Google again.";
+
+/// An ID token for the stream of `era` (listen.rs).
+pub(crate) fn fresh_token(app: &AppHandle, era: u64) -> Result<String, String> {
+    let cloud = app.state::<Cloud>();
+    let (cfg, session) = {
+        let c = cloud.lock();
+        if c.era != era {
+            return Err(STALE.into());
+        }
+        (c.config().clone(), c.session.clone().ok_or(STALE)?)
+    };
+    id_token(app, &cloud, &cfg, &session, era)
+}
+
+/// A Firebase ID token for the session of `era`, refreshed when it has less than 5 minutes left.
+/// If the account changed meanwhile, the answer is dropped (`STALE`).
 fn id_token(
     app: &AppHandle,
     cloud: &Cloud,
     cfg: &CloudConfig,
     s: &Session,
+    era: u64,
 ) -> Result<String, String> {
-    if let Some((t, until)) = cloud.lock().token.clone() {
-        if Instant::now() + Duration::from_secs(300) < until {
-            return Ok(t);
+    {
+        let c = cloud.lock();
+        if c.era != era {
+            return Err(STALE.into());
+        }
+        if let Some((t, until)) = c.token.clone() {
+            if Instant::now() + Duration::from_secs(300) < until {
+                return Ok(t);
+            }
         }
     }
     let form = format!(
@@ -432,9 +599,17 @@ fn id_token(
             .iter()
             .any(|k| e.contains(k)) =>
         {
-            cloud.lock().sign_out();
+            {
+                let mut c = cloud.lock();
+                if c.era != era {
+                    return Err(STALE.into());
+                }
+                // sign_out moves the era on, so `cycle` drops the run's error and this one stays
+                c.sign_out();
+                c.error = Some(SIGNED_OUT.into());
+            }
             emit(app);
-            return Err("Signed out: sign in with Google again.".into());
+            return Err(SIGNED_OUT.into());
         }
         Err(e) => return Err(e),
     };
@@ -447,6 +622,9 @@ fn id_token(
         .and_then(|x| x.parse().ok())
         .unwrap_or(3600);
     let mut c = cloud.lock();
+    if c.era != era {
+        return Err(STALE.into());
+    }
     if let (Some(rt), Some(sess)) = (v["refresh_token"].as_str(), c.session.as_mut()) {
         if rt != sess.refresh_token {
             sess.refresh_token = rt.to_string();
@@ -457,72 +635,12 @@ fn id_token(
     Ok(t)
 }
 
-/// One item document as a pull returns it.
-#[derive(Debug, Clone)]
-struct Remote {
-    at: DateTime<Utc>,
-    item: Option<Item>,
-    course: Option<Course>,
-}
-
-fn remote(e: &Value) -> Option<Remote> {
-    let f = &e.get("document")?["fields"];
-    let at = DateTime::parse_from_rfc3339(f["s"]["timestampValue"].as_str()?)
-        .ok()?
-        .with_timezone(&Utc);
-    let text = |k: &str| f[k]["stringValue"].as_str();
-    Some(Remote {
-        at,
-        item: text("j").and_then(|j| serde_json::from_str(j).ok()),
-        course: text("c").and_then(|j| serde_json::from_str(j).ok()),
-    })
-}
-
-/// A full page may end partway through one write time's documents; drop that time's tail so the
-/// next page (after the newest time kept) reads it whole.
-fn trim_page(docs: &mut Vec<Remote>, full: bool) {
-    if !full {
-        return;
-    }
-    if let Some(last) = docs.last().map(|d| d.at) {
-        if let Some(i) = docs.iter().rposition(|d| d.at != last) {
-            docs.truncate(i + 1);
-        }
-    }
-}
-
-fn pull(app: &AppHandle, cloud: &Cloud, token: &str, user: &str) -> Result<(), String> {
-    for _ in 0..200 {
-        let since = cloud.lock().saved.marks.last_pull;
-        let mut q = json!({ "structuredQuery": {
-            "from": [{ "collectionId": "items" }],
-            "orderBy": [{ "field": { "fieldPath": "s" }, "direction": "ASCENDING" }],
-            "limit": PULL_PAGE,
-        }});
-        if let Some(t) = since {
-            q["structuredQuery"]["where"] = json!({ "fieldFilter": {
-                "field": { "fieldPath": "s" }, "op": "GREATER_THAN",
-                "value": { "timestampValue": t.to_rfc3339_opts(SecondsFormat::Micros, true) },
-            }});
-        }
-        let v = call(
-            &format!("{user}:runQuery"),
-            Body::Json(&q.to_string()),
-            Some(token),
-        )?;
-        let rows = v.as_array().cloned().unwrap_or_default();
-        let found = rows.iter().filter(|r| r.get("document").is_some()).count();
-        let mut docs: Vec<Remote> = rows.iter().filter_map(remote).collect();
-        trim_page(&mut docs, found >= PULL_PAGE);
-        if docs.is_empty() {
-            return Ok(());
-        }
-        apply(app, cloud, &docs);
-        if found < PULL_PAGE {
-            return Ok(());
-        }
-    }
-    Ok(())
+/// One item document as the stream sends it (listen.rs).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Remote {
+    pub at: DateTime<Utc>,
+    pub item: Option<Item>,
+    pub course: Option<Course>,
 }
 
 /// Merge pulled documents into the store (last write wins, `collegiapp_core::merge`). Returns
@@ -597,7 +715,14 @@ fn apply(app: &AppHandle, cloud: &Cloud, docs: &[Remote]) {
     }
 }
 
-fn push(app: &AppHandle, cloud: &Cloud, token: &str, root: &str, uid: &str) -> Result<(), String> {
+fn push(
+    app: &AppHandle,
+    cloud: &Cloud,
+    token: &str,
+    root: &str,
+    uid: &str,
+    era: u64,
+) -> Result<(), String> {
     for _ in 0..50 {
         let batch: Vec<(Item, String, Option<String>)> = {
             let mut c = cloud.lock();
@@ -653,6 +778,9 @@ fn push(app: &AppHandle, cloud: &Cloud, token: &str, root: &str, uid: &str) -> R
             Some(token),
         )?;
         let mut c = cloud.lock();
+        if c.era != era {
+            return Err(STALE.into());
+        }
         for (it, _, _) in &batch {
             c.saved.marks.pushed.insert(it.id, it.updated_at);
         }
@@ -671,27 +799,17 @@ fn remote_settings(v: &Value) -> SyncedSettings {
         .unwrap_or_default()
 }
 
-/// Read the settings document, take what's newer there, and write it back if this device has
-/// something newer. One read a cycle; a write only after a change.
-fn sync_settings(
+/// Merge the settings document's map into the store's, taking what's newer there. Returns whether
+/// this device has something newer to write back, the merged map and this device's id.
+fn take_settings(
     app: &AppHandle,
-    cloud: &Cloud,
-    token: &str,
-    root: &str,
-    uid: &str,
-) -> Result<(), String> {
-    let name = format!("{root}/users/{uid}/meta/settings");
-    let v = call(
-        &format!("{API}/{root}:batchGet"),
-        Body::Json(&json!({ "documents": [name] }).to_string()),
-        Some(token),
-    )?;
-    let remote = remote_settings(&v);
+    remote: &SyncedSettings,
+) -> Result<(bool, SyncedSettings, String), String> {
     let (report, merged, device) = {
         let st = app.state::<SharedState>();
         let mut g = lock(&st);
         let mut merged = g.data.synced.clone();
-        let report = merge_settings(&mut merged, &remote);
+        let report = merge_settings(&mut merged, remote);
         for k in &report.pulled {
             g.data.set_synced(k, &merged[k].v);
             // a new feed link starts a new log, as when it's pasted here (commands.rs set_feed)
@@ -710,7 +828,39 @@ fn sync_settings(
     if !report.pulled.is_empty() {
         settings_pulled(app, &report.pulled);
     }
-    if report.push {
+    Ok((report.push, merged, device))
+}
+
+/// A setting changed here since the settings document was last seen: read it once more (another
+/// device may have written it since the stream's last snapshot), merge, and write it back.
+fn push_settings(
+    app: &AppHandle,
+    cloud: &Cloud,
+    token: &str,
+    root: &str,
+    uid: &str,
+) -> Result<(), String> {
+    let newer = {
+        let c = cloud.lock();
+        let st = app.state::<SharedState>();
+        let g = lock(&st);
+        let seen = c.saved.marks.settings;
+        g.data
+            .synced
+            .values()
+            .any(|s| seen.is_none_or(|t| s.at > t))
+    };
+    if !newer {
+        return Ok(());
+    }
+    let name = format!("{root}/users/{uid}/meta/settings");
+    let v = call(
+        &format!("{API}/{root}:batchGet"),
+        Body::Json(&json!({ "documents": [name] }).to_string()),
+        Some(token),
+    )?;
+    let (push, merged, device) = take_settings(app, &remote_settings(&v))?;
+    if push {
         let j = serde_json::to_string(&merged).map_err(|e| e.to_string())?;
         let body = json!({ "writes": [{
             "update": { "name": name, "fields": { "j": { "stringValue": j }, "d": { "stringValue": device } } },
@@ -724,6 +874,95 @@ fn sync_settings(
     }
     cloud.lock().saved.marks.settings = merged.values().map(|s| s.at).max();
     Ok(())
+}
+
+/// The stream of `era` sent a complete snapshot: merge its items and settings into the store and
+/// keep its resume tokens (`since` is the items query they belong to). The first one after
+/// connecting makes the stream live and asks for a push, so what changed here while offline goes
+/// up after the newer remote changes came down.
+pub(crate) fn take_snapshot(
+    app: &AppHandle,
+    era: u64,
+    snap: crate::listen::Snapshot,
+    since: Option<DateTime<Utc>>,
+) -> Result<(), String> {
+    let cloud = app.state::<Cloud>();
+    let _sync = cloud.sync.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let c = cloud.lock();
+        if c.era != era || c.session.is_none() {
+            return Err(STALE.into());
+        }
+    }
+    if let Some(remote) = &snap.settings {
+        take_settings(app, remote)?;
+        // what the document holds; a newer setting here is still to push (`waiting`)
+        cloud.lock().saved.marks.settings = remote.values().map(|s| s.at).max();
+    }
+    if !snap.items.is_empty() {
+        apply(app, &cloud, &snap.items);
+    }
+    let first = {
+        let mut c = cloud.lock();
+        if c.era != era {
+            return Err(STALE.into());
+        }
+        let l = c
+            .saved
+            .marks
+            .listen
+            .get_or_insert_with(ListenMarks::default);
+        l.since = since;
+        if let Some(t) = snap.tokens.get(&crate::listen::ITEMS) {
+            l.items = hex(t);
+        }
+        if let Some(t) = snap.tokens.get(&crate::listen::SETTINGS) {
+            l.settings = hex(t);
+        }
+        l.at = Some(Utc::now());
+        let first = !c.live;
+        c.live = true;
+        c.catching_up = false;
+        c.listen_error = None;
+        c.last_sync = Some(Utc::now());
+        c.write_saved();
+        first
+    };
+    emit(app);
+    if first {
+        request(Duration::ZERO);
+    }
+    Ok(())
+}
+
+/// The signed-in session in `dir` and a fresh ID token, for listen.rs's smoke test. Reads only.
+#[cfg(test)]
+pub(crate) fn smoke_start(dir: &Path) -> Option<(crate::listen::Start, String)> {
+    let read = |name: &str| fs::read_to_string(dir.join(name)).ok();
+    let saved: Saved = read("cloud.json").and_then(|t| serde_json::from_str(&t).ok())?;
+    let session: Session = read("cloud.session").and_then(|t| serde_json::from_str(&t).ok())?;
+    let cfg = if saved.config.ready() {
+        saved.config
+    } else {
+        built_in()
+    };
+    let form = format!(
+        "grant_type=refresh_token&refresh_token={}",
+        enc(&session.refresh_token)
+    );
+    let url = format!(
+        "https://securetoken.googleapis.com/v1/token?key={}",
+        enc(&cfg.api_key)
+    );
+    let v = call(&url, Body::Form(&form), None).ok()?;
+    let token = v["id_token"].as_str()?.to_string();
+    let start = crate::listen::Start {
+        project: cfg.project_id,
+        uid: session.uid,
+        since: saved.marks.last_pull,
+        ..Default::default()
+    };
+    Some((start, token))
 }
 
 /// Settings or courses came from another device: the windows reload (the main one takes the
@@ -1095,22 +1334,28 @@ fn begin_sign_in(app: &AppHandle) -> Result<(), String> {
     std::thread::spawn(move || {
         let r = wait_for_token(listener, &state, &origins).and_then(|t| finish(&cfg, &t));
         let cloud = app.state::<Cloud>();
-        {
+        let signed_in = {
             let mut c = cloud.lock();
             c.signing_in = false;
             c.link = None;
             match r {
                 Ok((session, token, secs)) => {
-                    c.saved.marks = Marks::default();
+                    c.sign_out(); // a new era, and marks from nothing: a full first snapshot
                     c.session = Some(session);
                     c.token = Some((token, Instant::now() + Duration::from_secs(secs)));
                     c.error = None;
-                    (c.last_pull, c.next_try) = (None, Instant::now());
+                    c.catching_up = true;
                     c.write_session();
-                    c.write_saved();
+                    true
                 }
-                Err(e) => c.error = Some(e),
+                Err(e) => {
+                    c.error = Some(e);
+                    false
+                }
             }
+        };
+        if signed_in {
+            crate::listen::start(&app);
         }
         emit(&app);
         bring_back(&app);
@@ -1148,7 +1393,7 @@ pub fn cloud_config(app: AppHandle, config: CloudConfig) -> Result<CloudStatus, 
     } else {
         config.check()?
     };
-    {
+    let signed_out = {
         let cloud = app.state::<Cloud>();
         let mut c = cloud.lock();
         let old = c.config().clone();
@@ -1156,11 +1401,16 @@ pub fn cloud_config(app: AppHandle, config: CloudConfig) -> Result<CloudStatus, 
         let new = c.config();
         let moved = old.project_id != new.project_id || old.api_key != new.api_key;
         c.error = None;
-        if moved && c.session.is_some() {
+        let out = moved && c.session.is_some();
+        if out {
             c.sign_out();
         } else {
             c.write_saved();
         }
+        out
+    };
+    if signed_out {
+        crate::listen::stop(&app);
     }
     emit(&app);
     Ok(status(&app))
@@ -1184,18 +1434,26 @@ pub fn cloud_sign_out(app: AppHandle) -> CloudStatus {
         c.error = None;
         c.last_sync = None;
     }
+    crate::listen::stop(&app);
     emit(&app);
     status(&app)
 }
 
-/// Sync within 5 s instead of waiting for the minute.
+/// Push now, and reconnect a stream that's waiting to (after a failure or a permission error).
 #[tauri::command]
 pub fn cloud_sync_now(app: AppHandle) -> CloudStatus {
-    {
-        let cloud = app.state::<Cloud>();
-        let mut c = cloud.lock();
-        (c.last_pull, c.next_try) = (None, Instant::now());
+    let cloud = app.state::<Cloud>();
+    cloud.kick.notify_waiters();
+    let stopped = cloud
+        .task
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_none_or(|t| t.inner().is_finished());
+    if stopped && cloud.signed_in_era().is_some() {
+        crate::listen::start(&app);
     }
+    request(Duration::ZERO);
     status(&app)
 }
 
@@ -1366,17 +1624,13 @@ mod tests {
     }
 
     #[test]
-    fn a_full_page_drops_the_tail_of_its_last_write_time() {
-        let it = item("x", "2026-11-01T10:00:00Z");
-        let mut docs = vec![
-            doc(&it, "2026-11-01T12:00:00Z"),
-            doc(&it, "2026-11-01T12:00:01Z"),
-            doc(&it, "2026-11-01T12:00:01Z"),
-        ];
-        trim_page(&mut docs, false);
-        assert_eq!(docs.len(), 3);
-        trim_page(&mut docs, true);
-        assert_eq!(docs.len(), 1);
+    fn resume_tokens_round_trip_through_hex() {
+        let t = vec![0u8, 1, 0xab, 0xff];
+        assert_eq!(hex(&t), "0001abff");
+        assert_eq!(from_hex(&hex(&t)), Some(t));
+        assert_eq!(from_hex(""), Some(Vec::new()));
+        assert_eq!(from_hex("abc"), None);
+        assert_eq!(from_hex("zz"), None);
     }
 
     #[test]

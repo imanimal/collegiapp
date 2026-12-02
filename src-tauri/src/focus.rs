@@ -5,6 +5,10 @@
 //!   Ending early requires typing the phrase "i choose distraction".
 //! - `Lockdown`: Hard + the tray "Quit" is refused and closing the main window only hides it.
 //!
+//! Any level can be cancelled freely in its first [`GRACE_SECS`], for a session started by
+//! mistake; that ends as "cancelled" and counts no focus time. When the timer runs out, the
+//! main window comes forward.
+//!
 //! Matching is case-insensitive and exact on the executable file name, with a trailing
 //! ".exe" ignored on both sides so the same list works on macOS ("Discord" == "discord.exe").
 //! [`PROTECTED`] names (and this process) are never terminated, even if listed.
@@ -63,6 +67,8 @@ pub const PROTECTED: &[&str] = &[
 
 pub const UNLOCK_PHRASE: &str = "i choose distraction";
 pub const TICK: StdDuration = StdDuration::from_secs(2);
+/// How long after the start a session ends without the phrase (see the module docs).
+pub const GRACE_SECS: i64 = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -90,6 +96,7 @@ struct Session {
     ends_at: DateTime<Utc>,
     blocklist: Vec<String>,
     killed: Vec<String>,
+    task: Option<String>,
 }
 
 /// Snapshot sent to the UI (`focus_state`, "focus-tick", "focus-started", "focus-ended").
@@ -106,7 +113,11 @@ pub struct FocusState {
     pub killed: Vec<String>,
     /// True when `end_focus` will succeed without the phrase.
     pub can_end_freely: bool,
-    /// Set on "focus-ended": "completed" | "ended" | "unlocked".
+    /// Still inside [`GRACE_SECS`]: ending now cancels the session.
+    pub cancellable: bool,
+    /// What the session is for (the task's title), shown on the island.
+    pub task: Option<String>,
+    /// Set on "focus-ended": "completed" | "ended" | "unlocked" | "cancelled".
     pub ended_reason: Option<String>,
 }
 
@@ -116,18 +127,23 @@ fn state_of(s: Option<&Session>, now: DateTime<Utc>) -> FocusState {
             can_end_freely: true,
             ..Default::default()
         },
-        Some(s) => FocusState {
-            active: true,
-            level: Some(s.level),
-            started_at: Some(s.started_at),
-            ends_at: Some(s.ends_at),
-            remaining_secs: (s.ends_at - now).num_seconds().max(0),
-            total_secs: (s.ends_at - s.started_at).num_seconds(),
-            blocklist: s.blocklist.clone(),
-            killed: s.killed.clone(),
-            can_end_freely: !s.level.kills() || now >= s.ends_at,
-            ended_reason: None,
-        },
+        Some(s) => {
+            let cancellable = now < s.started_at + Duration::seconds(GRACE_SECS) && now < s.ends_at;
+            FocusState {
+                active: true,
+                level: Some(s.level),
+                started_at: Some(s.started_at),
+                ends_at: Some(s.ends_at),
+                remaining_secs: (s.ends_at - now).num_seconds().max(0),
+                total_secs: (s.ends_at - s.started_at).num_seconds(),
+                blocklist: s.blocklist.clone(),
+                killed: s.killed.clone(),
+                can_end_freely: !s.level.kills() || now >= s.ends_at || cancellable,
+                cancellable,
+                task: s.task.clone(),
+                ended_reason: None,
+            }
+        }
     }
 }
 
@@ -192,6 +208,7 @@ impl FocusManager {
         minutes: u32,
         level: FocusLevel,
         blocklist: Vec<String>,
+        task: Option<String>,
     ) -> Result<FocusState, String> {
         if minutes == 0 || minutes > 12 * 60 {
             return Err("minutes must be between 1 and 720".into());
@@ -213,6 +230,7 @@ impl FocusManager {
                 ends_at: now + Duration::minutes(minutes as i64),
                 blocklist,
                 killed: Vec::new(),
+                task: task.filter(|t| !t.trim().is_empty()),
             };
             let st = state_of(Some(&s), now);
             *g = Some(s);
@@ -259,6 +277,8 @@ impl FocusManager {
             st.ended_reason = Some(
                 if now >= cur.ends_at {
                     "completed"
+                } else if st.cancellable {
+                    "cancelled"
                 } else if st.can_end_freely {
                     "ended"
                 } else {
@@ -270,6 +290,11 @@ impl FocusManager {
             st
         };
         let _ = app.emit("focus-ended", &ended);
+        // the UI's own clock can end a finished session before the enforcer's tick does
+        #[cfg(desktop)]
+        if ended.ended_reason.as_deref() == Some("completed") {
+            crate::tray::bring_forward(app);
+        }
         Ok(ended)
     }
 }
@@ -301,6 +326,8 @@ fn spawn_enforcer(app: AppHandle, inner: Arc<Mutex<Option<Session>>>, id: u64) {
                     st
                 };
                 let _ = app.emit("focus-ended", &ended);
+                #[cfg(desktop)]
+                crate::tray::bring_forward(&app);
                 return;
             }
             #[cfg(mobile)]
@@ -396,13 +423,19 @@ mod tests {
             ends_at: now + Duration::minutes(25),
             blocklist: vec![],
             killed: vec![],
+            task: None,
         };
-        assert!(!state_of(Some(&s), now).can_end_freely);
+        // the grace period lets a mistaken start go, then the phrase is needed
+        assert!(state_of(Some(&s), now).can_end_freely);
+        assert!(state_of(Some(&s), now).cancellable);
+        let later = now + Duration::seconds(GRACE_SECS + 1);
+        assert!(!state_of(Some(&s), later).can_end_freely);
+        assert!(!state_of(Some(&s), later).cancellable);
         assert!(state_of(Some(&s), now + Duration::minutes(26)).can_end_freely);
         let soft = Session {
             level: FocusLevel::Soft,
             ..s
         };
-        assert!(state_of(Some(&soft), now).can_end_freely);
+        assert!(state_of(Some(&soft), later).can_end_freely);
     }
 }

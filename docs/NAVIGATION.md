@@ -29,22 +29,28 @@ Apps that hold a lot of places solved this the same way, and they agree on most 
 
 - **Plan:** Do first, Today, Calendar and Inbox, numbered 1 to 4, with live counts.
 - **Coursework:** Assignments and Exams (5 and 6).
-- **Classes:** All classes (7), then one folder per included class, then Personal. A class folder opens its open items and holds:
+- **Notes:** All notes (7), pinned notes, then a folder per class, then "No class". The + key writes a new note. Notes sit above Classes so the class folders never push them out of sight.
+- **Classes:** All classes (8), then one folder per included class, then Personal. A class folder opens its open items and holds:
   - Assignments and Exams, whose files are the items themselves
   - Calendar: the week, showing that class only
   - Notes
-- **Notes:** All notes (8), pinned notes, then a folder per class, then "No class". The + key writes a new note.
-- **More:** Events, Links, Everything and Done (9, 0, −). This section starts folded.
+  - Practice, when Pocket Quiz has quizzes for the class
+- **Practice:** the quizzes in Pocket Quiz's library folder (`~/Documents/Pocket Quiz`), a folder per class, then a folder per other top folder. A quiz belongs to a class when its `course` or its top folder matches the class's code or an alias, ignoring case and spaces. Each shows its score so far (`2/5`), or the percent once finished. Clicking a quiz opens it in Pocket Quiz. The list is read when the app starts and when the window gets the focus (`src-tauri/src/quizzes.rs`). Without the folder the section doesn't show.
+- **More:** Events, Links, Everything (9, 0, −) and Done. This section starts folded.
 - **Tags:** every tag on an open item, by count. This section starts folded too.
 
-The number keys follow the order the views show in, so moving a view renumbers it; a hidden view keeps a key after the shown ones.
+The number keys follow the order the views show in, so moving a view renumbers it; a hidden view keeps a key after the shown ones. Eleven keys cover eleven views, so Done, last, has none.
+
+Notes also have a key of their own in the top bar and on the deck, with the same number, so they're one press away from anywhere.
+
+A built-in section an arrangement doesn't name (Practice, when it was new) goes where the usual order has it, after its neighbour there. Arrangements saved before Notes moved up often had Notes last, below More and Tags; those carry no `v: 2`, and Notes goes back above Classes once, the rest of the order kept.
 
 **Making it yours.** The pencil key in the band (or Appearance › Navigation, or "Edit the sidebar" in `Mod+K`) turns on editing. The tree then shows only its shape, the sections, the views and the classes, without files:
 
 - **Move:** drag a handle. A view can go into any group, a section anywhere in the list, a class anywhere among the classes (Personal stays last). Outside editing, a mouse drags rows the same way, and touch lifts a row with a long-press. `Alt+Shift+↑ ↓` moves the focused row, or your view.
 - **Rename:** type over a section's name. Enter keeps it and Esc puts it back.
 - **Hide:** the eye hides a view or a whole section. Hidden parts stay in the list, faded, while you edit.
-- **Groups:** New group adds one after the last group, ready to name. The bin deletes a group, and its views move to the group above it. Classes, Notes and Tags are built in: they move, rename and hide, but don't delete.
+- **Groups:** New group adds one after the last group, ready to name. The bin deletes a group, and its views move to the group above it. Classes, Notes, Practice and Tags are built in: they move, rename and hide, but don't delete.
 - **Reset** puts back the usual sections, order and names. A toast can undo it, and undo a deleted group.
 - Done, or Esc, ends editing.
 

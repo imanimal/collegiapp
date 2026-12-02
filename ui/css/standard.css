@@ -29,7 +29,7 @@
 :root[data-look="standard"] .ov { -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 /* radii: small and few */
-:root[data-look="standard"] :is(.row, .live, .search, .fbox, .nv, .wk, .pal-it, .seg, .chip, .duepill, .why-chip, .fpill, .pc, .ag) { border-radius: 6px; }
+:root[data-look="standard"] :is(.row, .nowbar, .search, .fbox, .nv, .wk, .pal-it, .seg, .chip, .duepill, .why-chip, .fpill, .pc, .ag) { border-radius: 6px; }
 :root[data-look="standard"] :is(.locban, .wcol, .ccard, .lgroup, .qa-wrap, .toast, .deck, .winkeys) { border-radius: 8px; }
 :root[data-look="standard"] :is(.timeline, .timeline .blk, .seg .chip, .wi, .mi) { border-radius: 4px; }
 

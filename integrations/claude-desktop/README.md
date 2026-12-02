@@ -9,6 +9,8 @@ An MCP server that lets Claude Desktop, Claude Code or any MCP client write your
 | `install.py` | For working on the server: adds this folder's copy to Claude Desktop's config and to Claude Code (user scope). `--remove` takes it out. |
 | `test.js` | Runs the server against a fake bridge. |
 
+Claude Duet and claude.ai can't reach this computer, so they use the hosted connector instead, which serves these same tools from your synced list: [docs/CONNECTOR.md](../../docs/CONNECTOR.md).
+
 ## Install
 
 The app carries the server, so you don't need this repo. In Collegiapp, open **Connect sources** (or search for "Claude") and find **Assistants**:

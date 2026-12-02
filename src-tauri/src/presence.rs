@@ -10,7 +10,8 @@
 //! The same ticker fires interrupts: a class or event with an interrupt level that starts
 //! within [`ALERT_LEAD_MINS`] sends "alert" to the main window once (the UI shows the toast,
 //! dialog or takeover), plus a system notification when the window is not in front; a
-//! takeover also brings the window forward.
+//! takeover also brings the window forward. Clicking that notification opens the item
+//! ([`open_on_click`]).
 //!
 //! Every refresh also rewrites [`EXPORT_FILE`] beside the store, for pages outside the app
 //! (the Wallpaper Engine wallpaper in `integrations/wallpaper-engine`); see [`export_js`].
@@ -268,6 +269,7 @@ fn check_alerts(app: &AppHandle) {
                 .builder()
                 .title(&it.title)
                 .body(body)
+                .extra("item", it.id)
                 .show();
         }
         let _ = app.emit_to(
@@ -279,6 +281,28 @@ fn check_alerts(app: &AppHandle) {
             },
         );
     }
+}
+
+/// A click on one of the app's notifications brings the main window up, and a click on an
+/// alert's (its "item" extra, from [`check_alerts`]) opens that item there. Windows reports the
+/// click only while the toast is on screen, not from the Action Center.
+#[cfg(desktop)]
+pub fn open_on_click(app: &AppHandle) {
+    use tauri_plugin_notification::NotificationExt;
+    let h = app.clone();
+    let _ = app.notification().on_action(move |p| {
+        if p.action_id() != "tap" {
+            return;
+        }
+        crate::tray::bring_forward(&h);
+        let id = p
+            .notification()
+            .and_then(|n| n.extra().get("item"))
+            .and_then(|v| serde_json::from_value::<Uuid>(v.clone()).ok());
+        if let Some(id) = id {
+            let _ = h.emit_to("main", "open-item", id);
+        }
+    });
 }
 
 /// Push a presence (or its absence) to every surface.

@@ -14,6 +14,7 @@ Either way, the reply comes back as changes you look at and apply with a click.
 | anywhere | `I` or `Mod+J` opens **Ask AI**. Anything typed in search also offers "Ask AI: …". |
 | in a note | the AI side panel, with presets: Format, Organize, Fix writing, Summarize, Study guide, Flashcards, Pull out tasks, Continue. The note (or the selection) is the context. |
 | without a note | presets: Plan my day, What first?, Draft notes on…, Brain dump → tasks, New note… |
+| from Firefox | `integrations/firefox` sends an email, a page or a selection over the bridge (`POST /v1/ask`); Ask AI opens with it attached, with presets Set it up, Just tasks, Save as note, Summarize, Draft a reply. Gmail's **Set it up** runs the first at once. What you apply links back to the email or page. |
 
 **Context.** You choose what goes with the prompt: the note or the selection, your open items, today's schedule. Nothing else leaves the app.
 
@@ -21,9 +22,11 @@ Either way, the reply comes back as changes you look at and apply with a click.
 
 | tool | plan | what runs |
 |---|---|---|
-| Claude Code | Claude Pro or Max | `claude -p` with `--tools ""`, no session, settings, hooks, MCP servers, slash commands or CLAUDE.md files; the app's rules as the whole system prompt (from a file); model Default, Sonnet, Opus or Haiku |
+| Claude Code | Claude Pro or Max | `claude -p` with `--tools ""`, no session, settings, hooks, MCP servers, slash commands or CLAUDE.md files; the app's rules as the whole system prompt (from a file); Haiku unless you pick Sonnet, Opus or Claude Code's own default |
 | Codex CLI | ChatGPT Plus or Pro | `codex exec` in a read-only sandbox, prompt on stdin |
 | Gemini CLI | your Google account | `gemini`, prompt on stdin |
+
+**Model.** Claude Code shows model chips under "Using" in Ask AI and in AI settings. Codex and Gemini run their CLI's default.
 
 **How a CLI runs:**
 

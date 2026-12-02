@@ -1,6 +1,6 @@
 # Sync across devices
 
-Collegiapp keeps your list and notes the same on your computers, your phone and the web app through **Firebase** on the free Spark plan, signed in with your Google account. The app and the web app come set up with this repo's project (`collegiapp`), which everyone who installs them shares; the Sync dialog can point the app at your own instead. There's no Collegiapp server and nothing to pay. Each Google account can read only its own documents, but whoever owns a project can see everything in it from the Firebase console: on the built-in one that's its developer, so if you'd rather nobody could, set up your own (below).
+Collegiapp keeps your list and notes the same on your computers, your phone and the web app through **Firebase** on the free Spark plan, signed in with your Google account. The app and the web app come set up with this repo's project (`collegiapp`), which everyone who installs them shares; the Sync dialog can point the app at your own instead. Sync itself needs no Collegiapp server. The one server is the optional connector for Claude in the cloud ([CONNECTOR.md](CONNECTOR.md)). Each Google account can read only its own documents, but whoever owns a project can see everything in it from the Firebase console: on the built-in one that's its developer, so if you'd rather nobody could, set up your own (below).
 
 - **Desktop app:** `src-tauri/src/cloud.rs`. It signs in on the web app's sign-in page in your browser (`ui/link.html`), which hands Google's answer back to the app on this computer, then it uses Firestore over REST with the system `curl`.
 - **Web app** (and the phone, from the home screen): `ui/js/cloud.js` on Firebase Hosting at `https://PROJECT_ID.firebaseapp.com`. Firebase Auth and Firestore with an offline cache, so it opens and takes edits without a connection.
@@ -32,6 +32,16 @@ Each device reads the feeds itself. An imported item has the same id on every de
 Your edits beat the feeds. Each imported item keeps what its reader last said about the title, times, location, class and kind (`source.said`, `source.kind`). When you change one of those on any device, it no longer matches, so later reads of Google Calendar, Canvas, Gradescope or WeBWorK leave it alone and only update the fields you didn't touch. Put the reader's value back and it follows the feed again. Items saved before this record existed get it when the app loads, from what they hold then. A device on an older build (or the phone app) drops that record when it saves an item, so the merge carries it over from the other version (`sync.rs` `reader_word`). Every computer that reads feeds needs a build with this, or its reads still undo edits.
 
 **A new computer.** Install the app and sign in: your list, notes, look, calendar links and class picks come down, and the new computer starts reading your calendars. Gradescope and WeBWorK keep their sign-ins on each device, so when your list has work from them the app points you at **Connect sources** to sign in there too. A paired browser (PocketCanvas) pairs with each computer's app on its own.
+
+## The sign-in page
+
+`ui/link.html` (`ui/js/link.js`) has three modes, picked by its hash:
+
+- `port` and `state`: a desktop app on this computer. The page posts the Google ID token to `http://127.0.0.1:<port>/`. `app=pocketquiz` only changes the words to name Pocket Quiz; any other `app` reads as Collegiapp.
+- `ext` and `state`: PocketCanvas (below).
+- `mcp`: a hosted connector signing Claude in ([CONNECTOR.md](CONNECTOR.md)). `svc` picks where the token goes from a fixed list: none or `collegiapp` is Collegiapp's connector, `pocketquiz` is Pocket Quiz's, and anything else stops on an error.
+
+The page never puts hash values into its text, except the client's name and return host in `mcp` mode.
 
 ## PocketCanvas
 
@@ -123,10 +133,11 @@ Each Item is one document at `users/{uid}/items/{item id}`:
 | `d` | the device that wrote it |
 | `s` | the server's time of the write (`REQUEST_TIME`; the rules check it) |
 
-- **Desktop timing:**
-  - Every 5 s it looks for items whose `updated_at` isn't the version it last pushed or pulled. A change waits 3 s to settle, so typing in a note goes up once.
-  - Every 60 s while its window has the focus, and every 10 min otherwise, it pulls what was written after the newest `s` it has seen; coming back to the window pulls within 5 s. Because `s` is the server's time, a device with a wrong clock can't hide a change.
-- **Order of a cycle:** pull first, merge with the core's last-write-wins (`collegiapp_core::sync::merge`: later `updated_at`, then a deletion, then the device id), then push what's newer here. So an edit made offline never overwrites a newer one made elsewhere.
+- **Desktop timing:** nothing runs on a timer.
+  - Changes from elsewhere arrive on a Firestore Listen stream (gRPC, `src-tauri/src/listen.rs`) on the items and the settings document, as they're written. It asks only for items written after the newest `s` this device has seen, and keeps resume tokens in `cloud.json`, so a reconnect gets only what changed. Because `s` is the server's time, a device with a wrong clock can't hide a change.
+  - The stream drops when its ID token expires (hourly), the network goes or the PC sleeps, and reconnects by itself: at once after a stream that was up, then waiting longer after each failure, up to a minute. The Sync dialog says "Live" while it's up and "Reconnecting" while it isn't.
+  - A push goes 3 s after the store's last write, so typing in a note goes up once. It sends the items whose `updated_at` isn't the version this device last pushed or pulled. Pushes wait while the stream is down.
+- **Order:** after connecting, the stream's first snapshot comes down and merges with the core's last-write-wins (`collegiapp_core::sync::merge`: later `updated_at`, then a deletion, then the device id) before anything goes up. So an edit made offline never overwrites a newer one made elsewhere.
 - **Deletions:** a deletion that comes from another device puts the local version in the trash ("Deleted on another device"), so you can restore it.
 - **Web:** it fills the list from Firestore's cache, listens live to what was written after the newest cached document from another device (see [Spark limits](#spark-limits)) and writes whole documents with the server's time. Firestore's cache holds the list, and writes made offline wait in it until there's a connection.
 - **Size:** an item over 900 KB (Firestore's limit is 1 MiB a document) stays on its device.
@@ -135,15 +146,28 @@ The settings and the courses are one more document, `users/{uid}/meta/settings`,
 
 - **Stamps:** a device stamps a key when it changes there. On the desktop the store does it on every save (`Snapshot::synced_values` in `store.rs`: `Settings::synced` lists the settings, then every course); the look reaches the store through `save_look` from the Appearance drawer. A setting this device never changed that still has its default stays unstamped, so a new computer's defaults never win over what the account already has.
 - **Merge:** key by key, the later stamp wins, then the greater device id. Changing the theme on one computer and the class picks on another keeps both.
-- **Desktop timing:** every cycle reads the document before the items (one read) and writes it back only when this device has a newer key. A change made here starts a cycle within 5 s, like an item.
-- **Courses:** a course with a key comes only from the document; an item's `c` adds a course only while the document has none for it, so a course deleted on one device doesn't come back with an older item. Reading the document before the items lets a new device take the account's courses rather than the items' older copies.
+- **Desktop timing:** the stream brings the document like an item. A push with a newer key here reads it once more (one read), merges and writes it back.
+- **Courses:** a course with a key comes only from the document; an item's `c` adds a course only while the document has none for it, so a course deleted on one device doesn't come back with an older item. Each snapshot applies the document before the items, so a new device takes the account's courses rather than the items' older copies.
 - **Web:** it listens to the document live and keeps its stamps in `localStorage`; it has the look and the courses, and passes the desktop's keys through.
+
+### Pocket Quiz
+
+Pocket Quiz keeps its quizzes as `.pquiz` files in `~/Documents/Pocket Quiz/` (`POCKETQUIZ_LIBRARY` overrides it). Each one is a document at `users/{uid}/quizzes/{id}`. The id starts from the quiz's `id` (or its library path when it has none): each run of characters other than letters, digits, `-` and `_` becomes one `-`, it's cut to 120 characters, and it gets a `q` in front when it's empty or starts with `__`. It holds:
+
+| field | what |
+|---|---|
+| `j` | the file's text |
+| `p` | its path in the library, like `CMPSC 130A/Trees/bst-basics.pquiz` |
+| `d` | the device that wrote it |
+| `s` | the server's time of the write |
+
+Pocket Quiz syncs these itself and has its own connector for Claude (`https://pocketquiz-connector.vercel.app/mcp`). Collegiapp neither reads nor writes them; its Practice sidebar only lists the files in the folder. Pocket Quiz signs in on the same `link.html` with `app=pocketquiz` (see [The sign-in page](#the-sign-in-page)), so it uses your Collegiapp account.
 
 ### Spark limits
 
 The free plan allows 50,000 reads and 20,000 writes a day and 1 GiB stored, for the whole project, so on the built-in one every account shares them. Past a limit, sync stops for everyone until the quota resets at midnight Pacific time; nothing is billed, and each device keeps working on its own copy. So both sides read as little as they can:
 
-- **Desktop:** a pull is one read when nothing changed, plus one for the settings document. Pulling every 60 s only while the window has the focus, a computer that's on all day with the app in front for 2 hours spends about 500 reads, not 2,880.
+- **Desktop:** the stream reads one document per change from another device and nothing while nothing changes. Firestore bills a resume after more than 30 min as a new query, so a resume token older than 25 min is dropped and the stream asks again for what was written after the newest `s` it has seen, which reads the same documents.
 - **Web:** Firestore bills a listener that reopens after 30 min away for every document it sends. The page fills the list from its cache, which has no size limit, and listens only for what was written after the newest cached document from another device: those reach the cache only in the listener's consistent snapshots, so nothing older is missing. Its own writes land in the cache when the server acknowledges them, before the listener has caught up, so they count only when no other device has written. Opening the phone app costs what changed since, not the whole list; once a week the page reads the whole list again, which mends anything the cache lost.
 - **Writes:** each change is one write; the first sign-in writes every item once, typically a few hundred.
 
@@ -170,4 +194,5 @@ The Sync dialog shows the error with the next step:
 | The browser blocked the sign-in window (sign-in page) | allow pop-ups for the site and try again |
 | Add … under Authorized domains (web) | Firebase › Authentication › Settings › Authorized domains: add the host you're opening the web app on |
 | Signed out: sign in with Google again | the session was revoked (for example you removed the account in Firebase); sign in again |
-| Couldn't reach Google | offline; it retries every minute and changes wait until then |
+| Couldn't reach Google | offline; changes wait here and go up when you change something, press Sync now, or the stream reconnects |
+| Can't reach Firestore … Reconnecting | the stream is down; it keeps trying, up to once a minute |

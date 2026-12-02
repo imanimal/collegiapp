@@ -42,6 +42,39 @@
   // where a picked image sits: in the line of text, wrapped by the text on either side, or on a line of its own
   const IMG_PLACES = [["", "In the text"], ["left", "Wrap left"], ["center", "Own line"], ["right", "Wrap right"]];
 
+  // A pasted or dropped picture as a data address small enough to sync with its note (one synced item stops at
+  // 900 KB): at most PIC_SIDE px on its longer side, PNG while that's not much bigger than JPEG (screenshots keep sharp
+  // text), else JPEG on white, and smaller again until the address fits PIC_MAX characters. A small GIF keeps its frames.
+  // Resolves { src, w }, w being its on-screen width in CSS px.
+  const PIC_SIDE = 1600, PIC_MAX = 360000;
+  function picture(file) {
+    const dpr = window.devicePixelRatio || 1;
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("it isn't a picture this can open")); };
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const w0 = img.naturalWidth, h0 = img.naturalHeight; if (!w0 || !h0) return rej(new Error("the picture is empty"));
+        if (/^image\/gif$/i.test(file.type) && file.size * 1.37 <= PIC_MAX) {
+          const r = new FileReader(); r.onload = () => res({ src: r.result, w: w0 / dpr }); r.onerror = () => rej(new Error("it couldn't be read")); return r.readAsDataURL(file);
+        }
+        let k = Math.min(1, PIC_SIDE / Math.max(w0, h0)), src = "";
+        for (let i = 0; i < 8; i++, k *= 0.75) {
+          const c = document.createElement("canvas"), g = c.getContext("2d");
+          c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+          g.drawImage(img, 0, 0, c.width, c.height);
+          const png = c.toDataURL("image/png");
+          g.globalCompositeOperation = "destination-over"; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+          const jpg = c.toDataURL("image/jpeg", 0.85);
+          src = png.length <= PIC_MAX && png.length <= jpg.length * 1.5 ? png : jpg;
+          if (src.length <= PIC_MAX) break;
+        }
+        res({ src, w: w0 / dpr });
+      };
+      img.src = url;
+    });
+  }
+
   // The selection's start and end ride through a redraw as two private-use characters in the text, and an empty
   // paragraph or heading (which Markdown can't hold) as a third, so a redraw keeps the blank lines you left.
   const S0 = "\uE000", S1 = "\uE001", EMPTY = "\uE002", MARKS = /[\uE000-\uE002]/g, JUNK = /[\u200b\uE000-\uE002]/g;
@@ -594,11 +627,11 @@
     const imgOf = (img) => ({ src: img.getAttribute("src"), alt: img.getAttribute("alt") || "", place: img.dataset.place || "", w: +img.dataset.w || 0 });
     const imgEl = (o) => { const t = document.createElement("template"); t.innerHTML = N().imgHTML(o); return t.content.firstChild; };
     const pickImg = (img) => { selectNode(img); pickSel(); after(); return img; };
-    // a new drawing at the caret: in a list item or a table cell it goes in the line, else on a line of its own
+    // a new drawing or picture at the caret: in a list item or a table cell it goes in the line, else on a line of its own
     function insertDrawing(d) {
       restoreLast(); const s = sel(); if (s.rangeCount && !s.isCollapsed) s.collapseToEnd();
       checkpoint("cmd");
-      const img = imgEl({ src: d.src, alt: "Drawing", place: d.place == null ? "center" : d.place, w: d.w || 0 }), b = block();
+      const img = imgEl({ src: d.src, alt: d.alt || "Drawing", place: d.place == null ? "center" : d.place, w: d.w || 0 }), b = block();
       if (b && /^(LI|TD|TH)$/.test(b.tagName)) s.getRangeAt(0).insertNode(img);
       else if (b && b.tagName === "P" && bare(b)) { b.textContent = ""; b.append(img); }
       else { const p = document.createElement("p"); p.append(img); const t = caretTop(); if (t) t.after(p); else el.append(p); }
@@ -838,11 +871,26 @@
       tidy(); const t1 = caretTop(), a = prev ? prev.nextElementSibling || prev : el.firstElementChild;
       if (a) tidyUp(a, t1 || a);
     }
+    // Pictures (a screenshot, an image copied from a page, files) go in where the caret is, each on a line of its own
+    // at the size they had on screen, shrunk to sync (picture()); what you'd selected goes, as a paste replaces it.
+    const isPic = (f) => /^image\//.test(f.type);
+    function addPictures(files) {
+      const s = sel();
+      if (s.rangeCount && !s.isCollapsed && inEd(s.anchorNode)) { checkpoint("cmd"); busy = true; exec("delete"); busy = false; after(); }
+      if (s.rangeCount && inEd(s.anchorNode)) lastRange = s.getRangeAt(0).cloneRange();
+      files.reduce((p, f) => p.then(() => picture(f).then(
+        (pic) => {
+          const name = (f.name || "").replace(/\.[^.]+$/, "").trim(), alt = name && !/^(image|clipboard|screenshot|untitled)$/i.test(name) ? name : "Picture";
+          insertDrawing({ src: pic.src, alt, place: "center", w: Math.max(5, Math.min(100, Math.round((pic.w / (el.clientWidth || 800)) * 100))) });
+        },
+        (err) => refuse(`Couldn't add ${f.name || "the picture"} · ${err.message}`))), Promise.resolve());
+    }
     // paste: HTML (a web page, Word, Google Docs) and Markdown come in through Markdown, so only what a note can hold stays
     function onPaste(e) {
       const cd = e.clipboardData; if (!cd) return;
       e.preventDefault();
-      if ([...cd.files || []].some((f) => /^image\//.test(f.type))) return refuse("Pictures aren't kept in notes yet · paste an image link, or make a drawing");
+      const pics = [...cd.files || []].filter(isPic);
+      if (pics.length) return addPictures(pics);
       const html = cd.getData("text/html"), text = cd.getData("text/plain");
       checkpoint("cmd");
       if (tagUp("PRE") || tagUp("CODE")) { busy = true; exec("insertText", text); busy = false; return after(); }
@@ -854,11 +902,13 @@
       insertHTML(single ? out.replace(/^<p>|<\/p>$/g, "") : out);
       after();
     }
-    // files dropped on the page come in where they land (Markdown, text, HTML, Word)
+    // files dropped on the page come in where they land: pictures, and Markdown, text, HTML or Word
     function onDrop(e) {
-      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (!f) return;
+      const fs = [...(e.dataTransfer && e.dataTransfer.files) || []]; if (!fs.length) return;
       e.preventDefault();
       if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(e.clientX, e.clientY); if (r) { const s = sel(); s.removeAllRanges(); s.addRange(r); } }
+      if (fs.some(isPic)) { el.focus({ preventScroll: true }); return addPictures(fs.filter(isPic)); }
+      const f = fs[0];
       N().readFile(f).then((d) => { el.focus(); checkpoint("cmd"); insertHTML(N().toHTML((d.title && !/^#/.test(d.body) ? "## " + d.title + "\n\n" : "") + d.body)); after(); })
         .catch((err) => refuse("Couldn't read " + f.name + " · " + err.message));
     }
@@ -908,6 +958,7 @@
       if (!anchor()) return; pickSel(); lastRange = s.getRangeAt(0).cloneRange(); opts.onState && opts.onState(state());
     };
     el.addEventListener("beforeinput", onBefore); el.addEventListener("input", onInput); el.addEventListener("keydown", onKey); el.addEventListener("paste", onPaste);
+    el.addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
     el.addEventListener("drop", onDrop); el.addEventListener("mousedown", onDown); el.addEventListener("click", onClick); el.addEventListener("dblclick", onDbl);
     // nothing is dragged out of the text: images move by the pointer (dragImg), and selected text never moves
     el.addEventListener("dragstart", (e) => e.preventDefault());

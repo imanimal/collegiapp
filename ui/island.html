@@ -7,8 +7,10 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@600..900&family=Space+Grotesk:wght@400..700&display=swap">
   <link rel="stylesheet" href="fonts/fonts.css">
   <style>
-    /* Collegiapp — the always-on-top "live activity" window (380×64, transparent, no frame), desktop only.
+    /* Collegiapp — the always-on-top "live activity" window (400×82, transparent, no frame), desktop only.
        The Pocket device in miniature: graphite pill, orange progress ring, LCD countdown, at 60% until hovered.
+       The pill sits inset so its shadow fits inside the window; keep the inset at least the shadow's reach.
+       A running focus session takes the pill over from the next class (focus-* events, `focus_state`).
        Tokens come from the main window's theme via localStorage "capp.tokens", --m (motion) too. It moves like the
        device: the pill pops in, a new label rolls up, the LCD flickers on when the countdown turns amber and
        blinks at NOW. Stepped, like every LCD in Pocket. */
@@ -19,10 +21,10 @@
     }
     html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none; }
     .pill {
-      position: absolute; inset: 6px; border-radius: 999px; background: #1b1a17; color: #f1ece2;
+      position: absolute; inset: 10px 16px 20px; border-radius: 999px; background: #1b1a17; color: #f1ece2;
       display: flex; align-items: center; gap: 10px; padding: 0 7px 0 9px; cursor: default;
       font: 600 calc(14px * var(--font-scale) / .95) / 1.15 var(--font-body); -webkit-font-smoothing: antialiased;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 0 0 1px rgba(0, 0, 0, .6), 0 6px 16px rgba(0, 0, 0, .35);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 0 0 1px rgba(0, 0, 0, .6), 0 5px 14px rgba(0, 0, 0, .35);
     }
     svg { width: 30px; height: 30px; flex: none; }
     circle { fill: none; stroke-width: 3.5; }
@@ -61,7 +63,7 @@
   <script>
     (function () {
       const T = window.__TAURI__, $ = (id) => document.getElementById(id);
-      let p = null;
+      let p = null, fo = null;
       try { const t = JSON.parse(localStorage.getItem("capp.tokens") || "null"); if (t) for (const k in t) document.documentElement.style.setProperty("--" + k, t[k]); if (t && t.m === 0) document.documentElement.dataset.still = ""; } catch (e) {}
       // restart a one-shot class; `was` is what the last draw showed
       const ack = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
@@ -72,9 +74,24 @@
         const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
         return h >= 24 ? Math.floor(h / 24) + "d " + (h % 24) + "h" : (h ? h + ":" + two(m) : m) + ":" + two(s % 60);
       }
+      const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      function drawFocus(now) {
+        const start = Date.parse(fo.started_at), end = Date.parse(fo.ends_at), lvl = fo.level ? fo.level[0].toUpperCase() + fo.level.slice(1) : "Focus";
+        const lbl = fo.task ? "Focus · " + fo.task : "Focus";
+        if (was.lbl != null && was.lbl !== lbl) ack($("lbl"), "roll");
+        $("lbl").textContent = was.lbl = lbl;
+        $("det").textContent = lvl + " · ends " + at(end) + (fo.cancellable ? " · right-click to cancel" : "");
+        const cd = clock(end - now);
+        $("cd").textContent = cd; $("cd").classList.toggle("now", cd === "NOW");
+        $("ring").setAttribute("stroke-dashoffset", (75.4 * (1 - Math.max(0, Math.min(1, (now - start) / (end - start))))).toFixed(1));
+        const soon = end - now < 60000;
+        if (soon && !was.soon) ack($("cd"), "boot");
+        $("pill").classList.toggle("soon", (was.soon = soon));
+      }
       function draw() {
         const now = Date.now();
-        if (!p) { $("lbl").textContent = "Collegiapp"; $("det").textContent = "Nothing scheduled in the next 12 hours"; $("cd").textContent = ""; $("ring").setAttribute("stroke-dashoffset", "75.4"); return; }
+        if (fo) return drawFocus(now);
+        if (!p) { $("lbl").textContent = "Collegiapp"; $("det").textContent = "Nothing scheduled in the next 12 hours"; $("cd").textContent = ""; $("ring").setAttribute("stroke-dashoffset", "75.4"); $("pill").classList.remove("soon"); was.soon = false; was.lbl = null; return; }
         const start = Date.parse(p.starts_at), end = p.ends_at ? Date.parse(p.ends_at) : null, live = now >= start && end && now < end;
         const lbl = (live ? "In class · " : "") + p.label, cd = clock((live ? end : start) - now);
         if (was.lbl != null && was.lbl !== lbl) ack($("lbl"), "roll");
@@ -93,6 +110,9 @@
       if (T) {
         T.event.listen("presence", (e) => { p = e.payload; draw(); });
         T.core.invoke("get_presence").then((v) => { p = v; draw(); }, () => {});
+        const onFocus = (e) => { fo = e.payload && e.payload.active ? e.payload : null; draw(); };
+        T.event.listen("focus-started", onFocus); T.event.listen("focus-tick", onFocus); T.event.listen("focus-ended", onFocus);
+        T.core.invoke("focus_state").then((v) => { fo = v && v.active ? v : null; draw(); }, () => {});
         $("pill").addEventListener("dblclick", async () => {
           try { const main = await T.webviewWindow.WebviewWindow.getByLabel("main"); if (main) { await main.show(); await main.unminimize(); await main.setFocus(); } } catch (e) {}
         });

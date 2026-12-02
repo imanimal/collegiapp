@@ -295,6 +295,57 @@ fn same_time(a: Option<DateTime<Utc>>, b: Option<DateTime<Utc>>) -> bool {
 }
 
 /// Text as the UI keeps it: trimmed, and empty is none.
+/// The Canvas work a link points at, as `host#assignment_9`, and whether it's the calendar
+/// feed's link to it (`/calendar?include_contexts=course_7#assignment_9`) rather than its
+/// page (`/courses/7/assignments/9`). Calendar events work the same way (`calendar_event_9`).
+fn canvas_work(url: &str) -> Option<(String, bool)> {
+    let rest = url.split_once("://")?.1;
+    let (rest, frag) = rest.split_once('#').unwrap_or((rest, ""));
+    let rest = rest.split('?').next().unwrap_or(rest);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let key = |kind: &str, id: &str| {
+        (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| format!("{}#{kind}_{id}", host.to_ascii_lowercase()))
+    };
+    match segs.as_slice() {
+        ["calendar" | "calendar2"] => {
+            let (kind, id) = frag.rsplit_once('_')?;
+            if !matches!(kind, "assignment" | "calendar_event") {
+                return None;
+            }
+            Some((key(kind, id)?, true))
+        }
+        ["courses", _, kind @ ("assignments" | "calendar_events"), id, ..] => {
+            Some((key(kind.trim_end_matches('s'), id)?, false))
+        }
+        _ => None,
+    }
+}
+
+/// Both Canvas readers link the same work: the calendar feed to the calendar scrolled to it,
+/// PocketCanvas to its page. Keep one link per piece of work, the page, in the first one's place.
+fn fold_canvas_links(links: &mut Vec<Link>) {
+    let mut i = 0;
+    while i < links.len() {
+        let Some((key, cal)) = canvas_work(&links[i].url) else {
+            i += 1;
+            continue;
+        };
+        let twin = (i + 1..links.len())
+            .find(|&j| canvas_work(&links[j].url).is_some_and(|(k, _)| k == key));
+        match twin {
+            Some(j) => {
+                let later = links.remove(j);
+                if cal && canvas_work(&later.url).is_some_and(|(_, c)| !c) {
+                    links[i].url = later.url;
+                }
+            }
+            None => i += 1,
+        }
+    }
+}
+
 fn same_text(a: Option<&str>, b: Option<&str>) -> bool {
     fn norm(s: Option<&str>) -> Option<&str> {
         s.map(str::trim).filter(|s| !s.is_empty())
@@ -439,6 +490,7 @@ impl Item {
                     s.kind,
                 ),
                 (it.kind, it.course_id.clone(), it.status),
+                it.links.clone(),
             )
         };
         let before = seen(self);
@@ -494,7 +546,77 @@ impl Item {
                 self.links.push(l.clone());
             }
         }
+        fold_canvas_links(&mut self.links);
         let changed = before != seen(self);
+        if changed {
+            self.touch(now, device);
+        }
+        changed
+    }
+
+    /// Take what you gave `old`, an earlier copy of this meeting that its calendar moved (the
+    /// move gave it a new occurrence key, so it came back as this item). `reader` is this item as
+    /// the calendar gives it now. A field comes over when you changed it on the old copy and not
+    /// on this one: kind, status, priority, estimate, weight, tags, quick link, alert, snooze,
+    /// and the title, place or course you changed from what the calendar said. Links and notes
+    /// are joined. The times stay the calendar's new ones. Returns true if anything changed.
+    pub fn take_yours(
+        &mut self,
+        old: &Item,
+        reader: &Item,
+        now: DateTime<Utc>,
+        device: &str,
+    ) -> bool {
+        fn take<T: PartialEq + Clone>(mine: &mut T, old: &T, reader: &T) {
+            if mine == reader && old != reader {
+                *mine = old.clone();
+            }
+        }
+        let before = self.clone();
+        take(&mut self.kind, &old.kind, &reader.kind);
+        take(&mut self.status, &old.status, &reader.status);
+        take(&mut self.priority, &old.priority, &reader.priority);
+        take(&mut self.est_minutes, &old.est_minutes, &reader.est_minutes);
+        take(&mut self.weight_pct, &old.weight_pct, &reader.weight_pct);
+        take(&mut self.tags, &old.tags, &reader.tags);
+        take(&mut self.quick_link, &old.quick_link, &reader.quick_link);
+        take(&mut self.interrupt, &old.interrupt, &reader.interrupt);
+        take(
+            &mut self.snoozed_until,
+            &old.snoozed_until,
+            &reader.snoozed_until,
+        );
+        // the title, place and course are the calendar's unless you changed them on the old copy
+        if let Some(said) = &old.source.said {
+            if old.title.trim() != said.title.trim() && self.title == reader.title {
+                self.title = old.title.clone();
+            }
+            if !same_text(old.location.as_deref(), said.location.as_deref())
+                && self.location == reader.location
+            {
+                self.location = old.location.clone();
+            }
+            if !same_text(old.course_id.as_deref(), said.course_id.as_deref())
+                && self.course_id == reader.course_id
+            {
+                self.course_id = old.course_id.clone();
+            }
+        }
+        for l in &old.links {
+            if !self.links.iter().any(|x| x.url == l.url) {
+                self.links.push(l.clone());
+            }
+        }
+        // notes: yours over the calendar's description, or both when the description changed too
+        let (mine, was) = (self.notes.trim(), old.notes.trim());
+        if !was.is_empty() && !mine.contains(was) {
+            self.notes = if mine.is_empty() || was.contains(mine) {
+                old.notes.clone()
+            } else {
+                format!("{mine}\n\n{was}")
+            };
+        }
+        let changed = *self != before;
         if changed {
             self.touch(now, device);
         }
@@ -911,6 +1033,37 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_meeting_takes_your_edits_but_not_over_the_new_copys() {
+        let now = t("2026-11-12T17:00:00Z");
+        let mut reader = Item::new("Midterm", ItemKind::Event, now, "dev");
+        reader.notes = "Room 1".into();
+        let mut old = reader.clone();
+        old.id = Uuid::new_v4();
+        old.source.said = Some(Said::of(&old));
+        old.title = "Midterm 2 (CS16)".into();
+        old.priority = 3;
+        old.status = Status::Done;
+        old.notes = "Room 1\n\nBring ID".into();
+        let mut new = reader.clone();
+        new.status = Status::Doing;
+        assert!(new.take_yours(&old, &reader, now, "dev"));
+        assert_eq!(new.title, "Midterm 2 (CS16)");
+        assert_eq!(new.priority, 3);
+        assert_eq!(
+            new.status,
+            Status::Doing,
+            "what you set on the new copy stays"
+        );
+        assert_eq!(new.notes, "Room 1\n\nBring ID");
+        // the description changed in Google too: both are kept
+        let mut new = reader.clone();
+        new.notes = "Room 2".into();
+        let reader = new.clone();
+        new.take_yours(&old, &reader, now, "dev");
+        assert_eq!(new.notes, "Room 2\n\nRoom 1\n\nBring ID");
+    }
+
+    #[test]
     fn merge_imported_keeps_user_fields_and_deletions() {
         let now = t("2026-10-28T17:00:00Z");
         let imported = |title: &str, ext: &str| {
@@ -946,6 +1099,47 @@ mod tests {
             items[1].deleted,
             "a re-import must not bring back what you deleted"
         );
+    }
+
+    #[test]
+    fn both_canvas_readers_leave_one_link() {
+        let now = t("2026-11-20T17:00:00Z");
+        let cal = "https://ucsb.instructure.com/calendar?include_contexts=course_35339&month=11&year=2026#assignment_511308";
+        let page = "https://ucsb.instructure.com/courses/35339/assignments/511308";
+        let read = |url: &str| {
+            let mut it = Item::new("Exercise 4", ItemKind::Assignment, now, "dev");
+            it.id = stable_id("canvas", "event-assignment-511308");
+            it.source.adapter = "canvas".into();
+            it.source.url = Some(url.into());
+            it.links.push(Link::from_url(url));
+            it
+        };
+        let doc = Link::from_url("https://docs.google.com/document/d/x/");
+        let urls = |it: &Item| it.links.iter().map(|l| l.url.clone()).collect::<Vec<_>>();
+
+        // the feed first, then PocketCanvas: the page takes the calendar link's place
+        let mut items = vec![read(cal)];
+        items[0].links.push(doc.clone());
+        merge_imported(&mut items, vec![read(page)], now, "dev");
+        assert_eq!(urls(&items[0]), [page, doc.url.as_str()]);
+        // and the feed doesn't bring its link back
+        merge_imported(&mut items, vec![read(cal)], now, "dev");
+        assert_eq!(urls(&items[0]), [page, doc.url.as_str()]);
+
+        // an item that already has both is folded on its next read, and that syncs
+        let mut both = read(cal);
+        both.links.push(Link::from_url(page));
+        let mut items = vec![both];
+        let n = merge_imported(&mut items, vec![read(cal)], now, "dev");
+        assert_eq!((n.updated, urls(&items[0])), (1, vec![page.to_string()]));
+
+        // other work in the same course keeps its own link
+        let mut items = vec![read(cal)];
+        items[0]
+            .links
+            .push(Link::from_url("https://ucsb.instructure.com/courses/35339/assignments/511309"));
+        merge_imported(&mut items, vec![read(cal)], now, "dev");
+        assert_eq!(items[0].links.len(), 2);
     }
 
     #[test]

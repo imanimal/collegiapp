@@ -28,7 +28,7 @@ const MARKDOWN = `COLLEGIAPP MARKDOWN (the only formatting a note can hold)
 - Nothing else: no HTML besides <u>, no other images, footnotes, math markup or heading levels past ###. Write formulas in plain text or \`code\`.
 - Headings in sentence case. Students skim: short paragraphs, lists where they help, ==highlight== only the few things to remember.`;
 
-const GRAMMAR = `Each task is one line in Collegiapp's quick-add grammar: the words left over are the title. A class like 130a or cs16 sets the course; dates like fri, tmr, 11/12, "in 3d"; times like 5pm or 11:59p; ~2h is an estimate; ! !! !!! is priority; #tag; @place; whenfree moves it to the nearest slot clear of classes and events. Words like hw, lab, quiz, midterm, final, read, project, apply or oh set the kind. Example: pa3 130a fri 11:59p ~4h !!`;
+const GRAMMAR = `Each task is one line in Collegiapp's quick-add grammar: the words left over are the title. A class like 130a or cs16 sets the course; dates like fri, tmr, 11/12, "in 3d"; times like 5pm or 11:59p; a range like 2-3pm (or "5pm for 1h") gives it an end and makes it an event unless a kind word says otherwise; ~2h is an estimate; ! !! !!! is priority; #tag; @place; whenfree moves it to the nearest slot clear of classes and events. Words like hw, lab, quiz, midterm, final, read, project, apply or oh set the kind. Example: pa3 130a fri 11:59p ~4h !!`;
 
 const INSTRUCTIONS = `Collegiapp is the user's planner and notes app (they're a university student). These tools reach it on this computer while it runs, even in the tray, so the user doesn't have to open it.
 - When the user asks to save, jot, write up or keep something in their notes, write it with create_note. To add to a note they already have, find it with search_notes and use append_to_note. Say what you saved; don't repeat the whole note in the chat unless asked.
@@ -132,7 +132,7 @@ function errText(r) {
   return e || "HTTP " + r.status;
 }
 
-async function api(method, p, body) {
+async function bridgeApi(method, p, body) {
   await ready();
   let token = (saved.load() || {}).token || (await pairOnce());
   let r = await request(method, p, body, token);
@@ -165,7 +165,9 @@ function itemLine(it) {
     (it.tags || []).map((t) => "#" + t).join(" "), it.priority && "!".repeat(it.priority), it.source && it.source !== "manual" && "from " + it.source].filter(Boolean).join(" · ")}${it.notes ? "\n  " + it.notes.replace(/\s+/g, " ").slice(0, 160) : ""}`;
 }
 
-const TOOLS = [
+// The tools over an `api(method, path, body)` that answers like the bridge's routes. Here it's the app on this
+// computer; the hosted connector (functions/, for Claude in the cloud) answers the same routes from Firestore.
+const makeTools = (api) => [
   {
     name: "search_notes",
     title: "Search notes",
@@ -366,6 +368,7 @@ const TOOLS = [
     },
   },
 ];
+const TOOLS = makeTools(bridgeApi);
 
 /* ───────────── MCP over stdio ───────────── */
 
@@ -433,4 +436,4 @@ if (startedAsServer()) {
   process.stdin.on("end", () => process.exit(0));
 }
 
-module.exports = { TOOLS, dispatch, INSTRUCTIONS };
+module.exports = { TOOLS, makeTools, dispatch, INSTRUCTIONS, MARKDOWN, PROTOCOLS, VERSION, Fail };

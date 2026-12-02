@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sfo1"],
+  "functions": {
+    "api/index.js": { "maxDuration": 30, "includeFiles": "{app,data,routes,seal}.js,ui/**" }
+  },
+  "rewrites": [
+    { "source": "/mcp", "destination": "/api/index?__p=/mcp" },
+    { "source": "/oauth/:rest*", "destination": "/api/index?__p=/oauth/:rest*" },
+    { "source": "/.well-known/:rest*", "destination": "/api/index?__p=/.well-known/:rest*" }
+  ]
+}

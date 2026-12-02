@@ -25,8 +25,8 @@
     { id: "inbox", k: "4", label: "Inbox", q: "status:inbox", sort: "updated", lens: "list" },
     { id: "work", k: "5", label: "Assignments", short: "Work", q: "is:open kind:work", sort: "due", lens: "list" },
     { id: "exams", k: "6", label: "Exams", q: "kind:exam", sort: "due", lens: "list" },
-    { id: "classes", k: "7", label: "Classes", q: "", sort: "due", lens: "courses" },
-    { id: "notes", k: "8", label: "Notes", q: "is:open kind:note", sort: "updated", lens: "notes" },
+    { id: "notes", k: "7", label: "Notes", q: "is:open kind:note", sort: "updated", lens: "notes" },
+    { id: "classes", k: "8", label: "Classes", q: "", sort: "due", lens: "courses" },
     { id: "events", k: "9", label: "Events", q: "is:open kind:event,ticket,office_hours", sort: "due", lens: "list" },
     { id: "links", k: "0", label: "Links", q: "", sort: "due", lens: "links" },
     { id: "all", k: "-", label: "Everything", short: "All", q: "is:open", sort: "due", lens: "list" },
@@ -108,7 +108,7 @@
   }
   // u: { label (lowercase: "Undid rename"), pairs, id (flashes on undo) } or { label, undo, redo }
   function remember(u) { S.hist.push(u); if (S.hist.length > HIST) S.hist.shift(); S.redo = []; }
-  const FIELD_STEP = { title: "rename", kind: "kind change", course: "course change", due: "date change", est: "estimate change", pri: "priority change",
+  const FIELD_STEP = { title: "rename", kind: "kind change", course: "course change", due: "date change", end: "end time change", est: "estimate change", pri: "priority change",
     notes: "notes edit", status: "status change", location: "location change", interrupt: "alert change", links: "link change" };
   const editStep = (it, patch, label) => remember({ label: label || FIELD_STEP[Object.keys(patch)[0]] || "edit", pairs: [edit(it, patch)], id: it.id });
   // Focus stats are per device for now (localStorage); minutes and streaks are not part of the synced item list.
@@ -245,6 +245,7 @@
     grip: ".........|...#.#...|.........|...#.#...|.........|...#.#...|.........|...#.#...|.........",
     edit: "......##.|.....#..#|....#..#.|...#..#..|..#..#...|.#..#....|.#.#.....|.##......|.........",
     swap: "......#..|.......#.|#########|.......#.|..#...#..|.#.......|#########|.#.......|..#......",
+    quiz: ".#######.|#.......#|#..###..#|#.....#.#|#....#..#|#...#...#|#.......#|#...#...#|.#######.",
   };
   const ICONS = {};
   for (const n in PIX) ICONS[n] = PIX[n].split("|").map((row, y) => row.replace(/#+/g, (run, x) => `M${x} ${y}h${run.length}v1h-${run.length}z`).replace(/\./g, "")).join("");
@@ -284,7 +285,7 @@
     eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z",
     eyeoff: "M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2",
     grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01", edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
-    swap: "M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4",
+    swap: "M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4", quiz: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9.5 9a2.5 2.5 0 0 1 5 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01",
   };
   const ic = (n, c, as) => ((as || document.documentElement.dataset.look) === "standard"
     ? `<svg class="i ln${c ? " " + c : ""}" viewBox="0 0 24 24" aria-hidden="true"><path d="${LINE[n] || ""}"/></svg>`
@@ -365,9 +366,15 @@
     el.innerHTML = `<div class="mtop">${LOGO}
       <div class="crumb"><span class="v"><span class="dl">${DNL[d.getDay()]}</span><span class="ds">${DNM[d.getDay()]}</span>, ${MNM[d.getMonth()]} ${d.getDate()}</span><span class="ctx">${esc(CA.quarter.name)} · Week ${wk} of 10 · Finals in ${toFinals} days</span></div>
       <button class="search" data-act="palette" data-hint="k" title="Search and commands (${MOD}+K)">${ic("search")}<span class="ph-t">Search items, classes, links, commands</span><kbd>${MOD} K</kbd></button>
-      ${cloudKey()}${f}<button class="btn" data-act="focusTop" data-hint="f" title="Focus on Do first (F)">${ic("focus")}<span class="bl">Focus</span><kbd>F</kbd></button>
+      ${cloudKey()}${f}${TAURI && !MOBILE ? `<button class="btn islandkey" data-act="islandKey" title="Show or hide the island" aria-label="Island">${ic("now")}</button>` : ""}${notesKey("btn notekey" + (S.lens === "notes" ? " on" : ""), "bl")}<button class="btn" data-act="focusTop" data-hint="f" title="Focus on Do first (F)">${ic("focus")}<span class="bl">Focus</span><kbd>F</kbd></button>
       <button class="btn primary" data-act="quick" data-hint="q">${ic("plus")}Add<kbd>Q</kbd></button>
       <div class="display clock" title="Local time"><span class="d-num num" data-clock>${clockStr()}</span></div>${FRAME === "own" ? winKeys() : ""}</div>`;
+  }
+  // Notes from anywhere in one press: the top bar and the key deck carry its key, numbered like the sidebar's row
+  const notesNum = () => (tabs().find((v) => v.id === "notes") || {}).k || "";
+  function notesKey(cls, lbl) {
+    const k = notesNum();
+    return `<button class="${cls}" data-act="go" data-v="notes"${k ? ` data-hint="${k}"` : ""} title="Notes${k ? " (" + k + ")" : ""}" aria-label="Notes">${ic("notes")}<span class="${lbl}">Notes</span>${k ? `<kbd>${k}</kbd>` : ""}</button>`;
   }
   function winKeys() {
     return `<span class="winkeys" role="group" aria-label="Window"><button class="wk" data-act="winMin" title="Minimize">${ic("wmin")}</button>`
@@ -438,34 +445,46 @@
   const sideW = () => Math.max(SIDE_MIN, Math.min(SIDE_MAX, sideP.w || Math.round(15 * (parseFloat(getComputedStyle($("#content")).fontSize) || 15))));
   // The usual arrangement, what you open most first. Classes, Notes and Tags are built in: they hold folders, and the
   // Classes and Notes views are their first rows. The others are groups of views to rename, refill, delete or add to.
+  // Notes come before Classes, whose folders would push them out of sight.
   const SIDE_DEF = [
     { id: "plan", label: "Plan", views: ["now", "today", "week", "inbox"] },
     { id: "work", label: "Coursework", views: ["work", "exams"] },
-    { id: "classes", label: "Classes" },
     { id: "notes", label: "Notes" },
+    { id: "classes", label: "Classes" },
+    { id: "practice", label: "Practice" },
     { id: "more", label: "More", views: ["events", "links", "all", "done"] },
     { id: "tags", label: "Tags" },
   ];
-  const SIDE_BUILT = { classes: "classes", notes: "notes", tags: "" }; // a built-in section, and the view that's its first row
+  const SIDE_BUILT = { classes: "classes", notes: "notes", practice: "", tags: "" }; // a built-in section, and the view that's its first row
   const SIDE_SHUT = ["more", "tags"]; // folded until you open them
   // An arrangement made whole: every section once, every view in one group (a new view joins the first), the hidden
-  // views in `off`, and the classes' order in `classes` (course ids; a class it doesn't name goes after).
+  // views in `off`, and the classes' order in `classes` (course ids; a class it doesn't name goes after). A built-in
+  // section it doesn't name goes where the usual order has it, after its neighbour there. `v` 2 marks arrangements
+  // made since Notes moved up: an older one (which tended to leave Notes last, after More and Tags) gets Notes put
+  // back above Classes once, and keeps the rest of its order.
+  const SIDE_V = 2;
   function sideLayout(raw) {
     raw = raw === undefined ? CA.ui && CA.ui.sideLayout : raw;
     raw = raw && typeof raw === "object" ? raw : {};
-    const VID = VIEWS.map((v) => v.id).filter((id) => !(id in SIDE_BUILT)), seen = new Set(), secs = [];
-    (Array.isArray(raw.secs) && raw.secs.length ? raw.secs : SIDE_DEF).forEach((s) => {
+    const VID = VIEWS.map((v) => v.id).filter((id) => !(id in SIDE_BUILT)), seen = new Set(), secs = [], mine = Array.isArray(raw.secs) && raw.secs.length;
+    (mine ? raw.secs : SIDE_DEF).forEach((s) => {
       if (!s || typeof s.id !== "string" || !s.id || secs.some((x) => x.id === s.id)) return;
       const d = SIDE_DEF.find((x) => x.id === s.id), sec = { id: s.id, label: String(s.label || (d && d.label) || "Group").slice(0, 40) };
       if (s.hide) sec.hide = true;
       if (!(s.id in SIDE_BUILT)) sec.views = (Array.isArray(s.views) ? s.views : []).filter((v) => VID.includes(v) && !seen.has(v) && seen.add(v));
       secs.push(sec);
     });
-    Object.keys(SIDE_BUILT).forEach((id) => { if (!secs.some((s) => s.id === id)) secs.push(Object.assign({}, SIDE_DEF.find((x) => x.id === id))); });
+    const at = (id) => secs.findIndex((s) => s.id === id);
+    if (mine && raw.v !== SIDE_V && at("notes") > at("classes") && at("classes") >= 0) secs.splice(at("classes"), 0, secs.splice(at("notes"), 1)[0]);
+    SIDE_DEF.forEach((d, i) => {
+      if (!(d.id in SIDE_BUILT) || at(d.id) >= 0) return;
+      let to = 0; for (let j = i - 1; j >= 0; j--) if (at(SIDE_DEF[j].id) >= 0) { to = at(SIDE_DEF[j].id) + 1; break; }
+      secs.splice(to, 0, { id: d.id, label: d.label });
+    });
     const left = VID.filter((v) => !seen.has(v));
     if (left.length) { let g = secs.find((s) => s.views); if (!g) secs.unshift((g = { id: "views", label: "Views", views: [] })); g.views.push(...left); }
     return {
-      secs,
+      v: SIDE_V, secs,
       off: [...new Set((Array.isArray(raw.off) ? raw.off : []).filter((v) => VIEWS.some((x) => x.id === v)))],
       classes: [...new Set((Array.isArray(raw.classes) ? raw.classes : []).filter((c) => typeof c === "string"))],
     };
@@ -535,6 +554,15 @@
         to: { view: v.id, q: v.q, lens: v.lens, sort: v.sort }, n: ["now", "today", "inbox", "work", "exams"].includes(v.id) ? all(v.q).length : null };
     };
     const notes = all("is:open kind:note").sort(byNote);
+    // Pocket Quiz's quizzes (quizFiles): files that open in that app, by class, then by their top folder
+    const quiz = (z) => ({ id: "z:" + z.rel, label: z.title, title: z.topic || `${z.questions} question${z.questions === 1 ? "" : "s"}`, quiz: z.path, icon: "quiz", score: quizScore(z) });
+    const quizBy = new Map(), quizRest = new Map();
+    (S.quizzes || []).forEach((z) => {
+      const c = quizCourse(z), m = c ? quizBy : quizRest, k = c || (z.rel.includes("/") ? z.rel.split("/")[0] : "");
+      if (!m.has(k)) m.set(k, []); m.get(k).push(z);
+    });
+    const practice = S.courses.filter((c) => quizBy.has(c)).map((c) => ({ id: "zc:" + c.id, label: c.code, course: c, n: quizBy.get(c).length, kids: quizBy.get(c).map(quiz) }))
+      .concat([...quizRest].sort((a, b) => (a[0] === "") - (b[0] === "") || a[0].localeCompare(b[0])).map(([k, list]) => ({ id: "zf:" + k, label: k || "Other", icon: "folder", n: list.length, kids: list.map(quiz) })));
     const classes = classOrder(Lay).map((c) => {
       const t = c.tag.toLowerCase(), q = (s) => s + " course:" + t, id = "c:" + c.id;
       const work = all(q("is:open kind:work")).sort(byDue), exams = all(q("kind:exam")).sort(byDue), mine = notes.filter((it) => it.course === c.id);
@@ -543,7 +571,7 @@
         { id: id + ":exams", label: "Exams", icon: "exams", to: L(q("kind:exam")), n: exams.filter((it) => it.status !== "done").length || null, kids: files(id + ":exams", exams.map(item), L(q("kind:exam"))) },
         { id: id + ":cal", label: "Calendar", icon: "week", to: { view: "week", q: q("is:open"), lens: "week", sort: "due" } },
         { id: id + ":notes", label: "Notes", icon: "notes", to: NL(q("is:open kind:note")), n: mine.length || null, kids: files(id + ":notes", mine.map(note), NL(q("is:open kind:note"))) },
-      ] };
+      ].concat(quizBy.has(c) ? [{ id: id + ":quiz", label: "Practice", icon: "quiz", n: quizBy.get(c).length, kids: quizBy.get(c).map(quiz) }] : []) };
     });
     const own = all("is:open course:none").filter((it) => !isNote(it)).sort(byDue);
     classes.push({ id: "c:none", label: "Personal", icon: "folder", to: L("is:open course:none"), n: own.length || null, kids: files("c:none", own.map(item), L("is:open course:none")) });
@@ -559,7 +587,7 @@
     const tree = Lay.secs.map((s) => ({
       id: "s:" + s.id, label: s.label, sec: s.id, views: !!s.views, def: !SIDE_SHUT.includes(s.id), off: !!s.hide, add: s.id === "notes",
       to: s.id === "classes" || s.id === "notes" ? Object.assign({ view: s.id }, viewById(s.id)) : null,
-      kids: s.views ? s.views.map(view) : s.id === "classes" ? [view("classes")].concat(classes) : s.id === "notes" ? [view("notes")].concat(notes.filter(isPinned).map(note), folders) : tags,
+      kids: s.views ? s.views.map(view) : s.id === "classes" ? [view("classes")].concat(classes) : s.id === "notes" ? [view("notes")].concat(notes.filter(isPinned).map(note), folders) : s.id === "practice" ? practice : tags,
     }));
     const map = new Map(), link = (list, up) => list.forEach((n) => { n.up = up; map.set(n.id, n); if (n.kids) link(n.kids, n); });
     link(tree, null);
@@ -591,7 +619,7 @@
     const node = (n, lvl) => {
       const kids = under(n, lvl), has = kids.length > 0, open = (has && (ed || sideOpenQ(n))) || (ed && n.views), gid = open ? "sdg" + ++gi : "";
       const aria = `role="treeitem" aria-level="${lvl}"${has || (ed && n.views) ? ` aria-expanded="${open}"` : ""}${gid ? ` aria-owns="${gid}"` : ""} tabindex="-1" data-node="${esc(n.id)}"`;
-      const on = !ed && n === loc.cur, tail = n.due != null ? `<span class="sd-d${!n.done && n.due < S.now ? " late" : ""}">${esc(dueShort(n.due))}</span>` : n.n ? `<span class="sd-n">${n.n}</span>` : "";
+      const on = !ed && n === loc.cur, tail = n.due != null ? `<span class="sd-d${!n.done && n.due < S.now ? " late" : ""}">${esc(dueShort(n.due))}</span>` : n.score ? `<span class="sd-d">${esc(n.score)}</span>` : n.n ? `<span class="sd-n">${n.n}</span>` : "";
       let r;
       if (n.sec && ed) r = `<div class="sd-row sd-sec ed" ${aria}>${hd}<input class="sd-name" value="${esc(n.label)}" maxlength="40" spellcheck="false" autocomplete="off" tabindex="-1" aria-label="Section name" data-sec="${esc(n.sec)}">`
         + eye(`data-sec="${esc(n.sec)}"`, n.off, "this section")
@@ -646,6 +674,8 @@
   function sideGo(id) {
     const T = S.side || sideTree();
     let n = T.map.get(id); if (!n) return;
+    if (n.quiz) return openQuiz(n.quiz);
+    if (!n.to && !n.sec && n.kids) return sideFold(n.id); // a folder of quizzes only unfolds
     const file = n.item || n.note ? n : null, more = !!n.more, loc = sideLoc(T), cur = loc.filtered ? null : loc.cur;
     if (more) n = n.up;
     else if (file) n = file.up && file.up.to ? file.up : null;
@@ -673,6 +703,37 @@
     // already there: a second click would fold the folder, so it stays put
     if (n) { const loc = sideLoc(T); if (loc.cur !== n || loc.filtered) sideGo(n.id); return; }
     setQ((notes ? "is:open kind:note course:" : "is:open course:") + c.tag.toLowerCase());
+  }
+  /* Pocket Quiz (src-tauri/src/quizzes.rs): the quizzes in its library folder, read when the app starts and when the window
+     gets the focus (Pocket Quiz syncs its own library, so a quiz from another device shows up by then). A quiz belongs to the class whose code or alias matches
+     its course, else its top folder (case and spaces don't count). Clicking one opens it in Pocket Quiz. */
+  const quizKey = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
+  function quizCourse(z) {
+    const keys = [z.course, z.rel.includes("/") ? z.rel.split("/")[0] : ""].map(quizKey).filter(Boolean);
+    return S.courses.find((c) => [c.code, ...(c.aliases || [])].some((a) => keys.includes(quizKey(a)))) || null;
+  }
+  // nothing before the first answer, points so far ("2/5") while it's going, the percent once it's finished
+  function quizScore(z) {
+    if (!z.answered) return "";
+    if (z.finished) return Math.round(z.score * 100) + "%";
+    const n = (v) => String(Math.round(v * 10) / 10);
+    return n(z.got) + "/" + n(z.points);
+  }
+  let quizSeq = 0;
+  function loadQuizzes() {
+    if (!LIVE || !TAURI) return;
+    const seq = ++quizSeq;
+    CA.store.invoke("list_quizzes").then((r) => {
+      const list = (r && r.quizzes) || [];
+      if (seq !== quizSeq || JSON.stringify(list) === JSON.stringify(S.quizzes || [])) return;
+      S.quizzes = list;
+      if (navMode() === "side") { S.side = sideTree(); mSide($("#side")); mNav($("#nav")); }
+    }).catch(() => {});
+  }
+  function openQuiz(path) {
+    if (!LIVE || !TAURI) return;
+    CA.sound.click();
+    CA.store.invoke("open_quiz", { path }).then(() => toast("Opening it in Pocket Quiz")).catch((e) => { CA.sound.nope(); toast(esc(String(e))); loadQuizzes(); });
   }
   function sideFold(id) {
     const T = S.side || sideTree(), n = T.map.get(id); if (!n || !n.kids) return;
@@ -964,7 +1025,7 @@
   function mSched(el, list) {
     const live = list.find((it) => it.due <= S.now && it.end > S.now), next = list.find((it) => it.due > S.now), d = new Date(S.now);
     let h = `<div class="panel" data-win="sched"><div class="ph"><span class="pt">${ic("clock")}Up next</span><span class="sp"></span><span class="cnt">${DNM[d.getDay()]}, ${MNM[d.getMonth()]} ${d.getDate()}</span></div><div class="pb">`;
-    if (live) { const c = courseOf(live); h += `<div class="live" data-act="sel" data-id="${live.id}" data-k="live:${live.id}"><span class="ldot"></span><span class="lt">Now: <b>${c ? clink(c, esc(c.code)) + " " : ""}${esc(live.title)}</b></span><span class="sp"></span><span class="num">ends in <b data-cd data-f="clock" data-t="${live.end}"></b></span></div>`; }
+    if (live) { const c = courseOf(live); h += `<div class="nowbar" data-act="sel" data-id="${live.id}" data-k="live:${live.id}"><span class="ldot"></span><span class="lt">Now: <b>${c ? clink(c, esc(c.code)) + " " : ""}${esc(live.title)}</b></span><span class="sp"></span><span class="num">ends in <b data-cd data-f="clock" data-t="${live.end}"></b></span></div>`; }
     if (next) {
       const c = courseOf(next);
       h += `<div class="next" data-k="next:${next.id}" data-id="${next.id}"><div class="nx-head"><div class="nx-id"><div class="meta-row">${cchip(c)}<span>${iLabel(next)}</span></div><div class="nx-t">${esc(next.title)}</div>
@@ -1011,7 +1072,7 @@
   function mCoach() { return ui().guide === "g4" ? `<span class="coach" id="coach">Tip: ${TIPS[S.coachI % TIPS.length]}</span>` : ui().guide === "g2" ? `<span class="coach">Hold <b>${ALT}</b> to show every shortcut</span>` : ""; }
   function mBottom(el) {
     const key = (cls, act, hint, icon, label, k, extra) => `<button class="btn ${cls}" data-act="${act}" data-hint="${hint}" ${extra || ""}>${ic(icon)}<span class="kl">${label}</span><kbd>${k}</kbd></button>`;
-    el.innerHTML = `<div class="deck" role="toolbar" aria-label="Actions">${key("primary", "quick", "q", "plus", "Add", "Q")}${key("dark", "focusTop", "f", "focus", "Focus 25", "F")}${key("", "tdone", "x", "check", "Done", "X", 'title="Done: the selected item, or Do first"')}${key("", "tsnooze", "s", "clock", "Snooze", "S")}${key("k-next", "skip", "n", "next", "Next", "N")}${key("", "palette", "k", "search", "Search", MOD + " K")}<span class="deck-sp"></span><span class="speaker" aria-hidden="true"></span></div>${mCoach()}`;
+    el.innerHTML = `<div class="deck" role="toolbar" aria-label="Actions">${key("primary", "quick", "q", "plus", "Add", "Q")}${key("dark", "focusTop", "f", "focus", "Focus 25", "F")}${key("", "tdone", "x", "check", "Done", "X", 'title="Done: the selected item, or Do first"')}${key("", "tsnooze", "s", "clock", "Snooze", "S")}${key("k-next", "skip", "n", "next", "Next", "N")}${notesKey("btn", "kl")}${key("", "palette", "k", "search", "Search", MOD + " K")}<span class="deck-sp"></span><span class="speaker" aria-hidden="true"></span></div>${mCoach()}`;
   }
 
   /* ─────────── list computation ─────────── */
@@ -1051,6 +1112,22 @@
     if (v.id !== S.view) { S.insp = false; S.cal.at = null; } // the details belong to the tab they were opened on; Calendar opens on today
     S.sideAt = null; S.view = v.id; S.q = v.q; S.lens = v.lens; S.sort = v.sort; S.skip = 0; S.animRows = true;
     CA.sound.click(); paint(lens);
+  }
+  // Show one item where it lives: a note opens; a class, event or exam with a time opens its day (or month) in the
+  // calendar with its details; anything else gets its details beside the list. Clicking a reminder lands here, the
+  // toast's text or the system notification (Rust sends "open-item"). A takeover stays up until it's answered.
+  function showItem(id) {
+    const it = find(id); if (!it) return;
+    if (isNote(it)) return openNote(id);
+    if (S.overlay && S.overlay !== "takeover") closeOv();
+    const lens = S.lens;
+    if (it.due != null && (E.SCHEDULED(it.kind) || it.kind === "exam")) {
+      const v = viewById("week"), d = new Date(it.due);
+      S.sideAt = null; S.view = v.id; S.q = v.q; S.lens = v.lens; S.sort = v.sort; S.skip = 0; S.animRows = true;
+      S.cal.at = S.cal.mode === "month" ? new Date(d.getFullYear(), d.getMonth(), 1).getTime() : E.startOfDay(it.due);
+    }
+    S.sel = id; S.insp = true; S.flashId = id;
+    paint(lens);
   }
   function setQ(q, keepFocus, from) {
     const lens = from || S.lens;
@@ -1124,13 +1201,15 @@
   // month on a Sunday-first grid. All show the list's items, so the filter bar narrows them; [ and ] page, and a day's
   // number in Month or its header in Week opens that day. The bar (and Day's head) is the lens's `top`: renderList pins it
   // above the scrolling body.
-  function calBar() {
+  // `end`: what goes at the bar's right end (Day's countdown to the next thing)
+  function calBar(end) {
     const at = S.cal.at != null ? S.cal.at : E.startOfDay(S.now), d = new Date(at), month = S.cal.mode === "month", dayM = S.cal.mode === "day";
-    const e = new Date(E.addDays(at, 6));
-    const label = month ? `${MNL[d.getMonth()]} ${d.getFullYear()}` : dayM ? `${DNM[d.getDay()]} ${MNM[d.getMonth()]} ${d.getDate()}` : `${MNM[d.getMonth()]} ${d.getDate()} – ${e.getMonth() !== d.getMonth() ? MNM[e.getMonth()] + " " : ""}${e.getDate()}`;
+    const e = new Date(E.addDays(at, 6)), away = Math.round((E.startOfDay(at) - E.startOfDay(S.now)) / DAY);
+    const rel = dayM ? { 0: "Today · ", 1: "Tomorrow · ", "-1": "Yesterday · " }[away] || "" : "";
+    const label = month ? `${MNL[d.getMonth()]} ${d.getFullYear()}` : dayM ? `${rel}${DNM[d.getDay()]} ${MNM[d.getMonth()]} ${d.getDate()}` : `${MNM[d.getMonth()]} ${d.getDate()} – ${e.getMonth() !== d.getMonth() ? MNM[e.getMonth()] + " " : ""}${e.getDate()}`;
     const seg = [["day", "Day"], ["week", "Week"], ["month", "Month"]].map(([v, l]) => `<button class="chip ${S.cal.mode === v ? "on" : ""}" data-act="calMode" data-v="${v}" aria-pressed="${S.cal.mode === v}">${l}</button>`).join("");
     const pg = (dir, sym, k) => `<button class="btn sm" data-act="calStep" data-d="${dir}" data-hint="${k}" aria-label="${dir < 0 ? "Previous" : "Next"} ${month ? "month" : dayM ? "day" : "week"}">${sym}<kbd>${k}</kbd></button>`;
-    return `<div class="calbar"><span class="seg">${seg}</span><span class="cal-pg">${pg(-1, "‹", "[")}<span class="cal-t" data-n="cal:t" data-fx="print">${label}</span>${pg(1, "›", "]")}</span>${S.cal.at != null ? `<button class="btn ghost sm" data-act="calToday">Today</button>` : ""}</div>`;
+    return `<div class="calbar"><span class="seg">${seg}</span><span class="cal-pg">${pg(-1, "‹", "[")}<span class="cal-t" data-n="cal:t" data-fx="print">${label}</span>${pg(1, "›", "]")}</span>${S.cal.at != null && !(dayM && away === 0) ? `<button class="btn ghost sm" data-act="calToday">Today</button>` : ""}${end || ""}</div>`;
   }
   function calStep(dir) {
     const at = S.cal.at != null ? S.cal.at : E.startOfDay(S.now), d = new Date(at);
@@ -1189,13 +1268,10 @@
     const { blocks, flags } = dayParts(list, day), dt = new Date(day);
     const nextB = blocks.find((b) => b.s > now), cur = blocks.filter((b) => b.s <= now && b.e > now), nextF = flags.find((it) => it.due > now);
     const next = [nextB && { it: nextB.it, t: nextB.s }, nextF && { it: nextF, t: nextF.due }].filter(Boolean).sort((a, b) => a.t - b.t)[0];
-    // the head: the day, what's on, and an LCD counting down to the next thing
-    const away = Math.round((day - today) / DAY), when = isToday ? "Today" : away === 1 ? "Tomorrow" : away === -1 ? "Yesterday" : away > 0 ? `In ${away} days` : `${-away} days ago`;
-    const lcd = isToday && cur[0] ? `<div class="display dv-lcd"><span class="d-lbl">Ends in</span><span class="d-num num" data-cd data-f="clock" data-t="${cur[0].e}"></span><span class="d-sub">${esc(cur[0].it.title)}</span></div>`
-      : next && next.t - now < DAY ? `<div class="display dv-lcd${next.t - now < 30 * MIN ? " hot" : ""}"><span class="d-lbl">${blockEnd(next.it) ? "Starts in" : "Due in"}</span><span class="d-num num" data-cd data-f="clock" data-t="${next.t}"></span><span class="d-sub">${esc(next.it.title)}</span></div>` : "";
-    const busyMin = blocks.reduce((m, b) => m + (Math.min(b.e, E.addDays(day, 1)) - Math.max(b.s, day)) / MIN, 0);
-    const head = `<div class="dv-head"><div class="dv-day"><b>${when}</b><span>${DNL[dt.getDay()]}, ${MNL[dt.getMonth()]} ${dt.getDate()}</span>
-      <span class="dim">${blocks.length ? `${blocks.length} on the calendar · ${E.fmtDur(busyMin * MIN)} booked` : "Nothing booked"}${flags.length ? ` · ${flags.length} due` : ""}</span></div>${lcd}</div>`;
+    // one LCD line at the end of the bar counting down to what's on now or next; a click opens it
+    const away = Math.round((day - today) / DAY);
+    const nx = isToday && cur[0] ? { it: cur[0].it, t: cur[0].e, l: "Ends in" } : next && next.t - now < DAY ? { it: next.it, t: next.t, l: blockEnd(next.it) ? "Starts in" : "Due in", hot: next.t - now < 30 * MIN } : null;
+    const lcd = nx ? `<button class="display dv-next${nx.hot ? " hot" : ""}" data-act="sel" data-id="${nx.it.id}" title="${esc(nx.it.title)}"><span class="d-lbl">${nx.l}</span><span class="d-num num" data-cd data-f="clock" data-t="${nx.t}"></span><span class="d-sub">${esc(nx.it.title)}</span></button>` : "";
     // the grid: 24 rows, each a button that adds at that hour
     const word = isToday ? "today" : away === 1 ? "tmr" : `${dt.getMonth() + 1}/${dt.getDate()}`;
     let g = "";
@@ -1223,7 +1299,7 @@
       if (gapTo) nowL += `<div class="dv-gap" data-d="${day}" data-e="${gapTo.s}" style="--t:${hrs(now, day)};--d:${((gapTo.s - now) / HR).toFixed(3)}"><span><b data-dur data-t="${gapTo.s}">${esc(E.fmtDur(gapTo.s - now))}</b> free until ${esc(gapTo.it.title)}</span></div>`;
     }
     const empty = !blocks.length && !flags.length ? `<div class="dv-empty dim">A clear day. Click an hour to add something, or type <code>whenfree</code> in quick add to drop a task into the first open slot.</div>` : "";
-    return { top: calBar() + head, h: empty + `<div class="dayv" style="--hrs:24"><div class="dv-grid">${g}<div class="dv-col">${ev}${fl}</div>${nowL}</div></div>`, n: list.length };
+    return { top: calBar(lcd), h: empty + `<div class="dayv" style="--hrs:24"><div class="dv-grid">${g}<div class="dv-col">${ev}${fl}</div>${nowL}</div></div>`, n: list.length };
   }
   // the day opens scrolled to now (today), or its first thing, or 8 AM; once per day shown, so a re-render keeps your place
   function dayScroll() {
@@ -1345,7 +1421,7 @@
     const swap = !el.hidden && el.dataset.for && el.dataset.for !== it.id;
     el.hidden = false;
     const head = (t) => `<div class="panel" data-win="insp" role="dialog" aria-label="${t}"><div class="ph"><span class="pt">${t}</span><span class="sp"></span><button class="btn ghost sm" data-act="closeInsp" aria-label="Close details">${ic("close")}<span class="bl">Close</span><kbd>Esc</kbd></button></div><div class="pb">`;
-    const c = courseOf(it), sched = E.SCHEDULED(it.kind), qk = qLink(it, c), more = c && c.links.length > 1;
+    const c = courseOf(it), sched = E.SCHEDULED(it.kind), timed = sched || it.kind === "exam", qk = qLink(it, c), more = c && c.links.length > 1;
     const swapT = more ? "Swap for another " + c.tag + " link, or add one" : "Add another " + (c ? c.tag : "") + " link to swap to";
     const pad = (n) => String(n).padStart(2, "0");
     const dl = (t) => { if (t == null) return ""; const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -1357,7 +1433,8 @@
       <div class="fgrid">
         <label>Kind</label><select data-field="kind">${Object.keys(KIND).map((k) => `<option value="${k}" ${k === it.kind ? "selected" : ""}>${kLabel(k)}</option>`).join("")}</select>
         <label>Course</label><select data-field="course"><option value="">— personal —</option>${S.courses.filter((x) => x.included || x.id === it.course).map((x) => `<option value="${x.id}" ${x.id === it.course ? "selected" : ""}>${esc(x.code)}</option>`).join("")}</select>
-        <label>${sched ? "Starts" : "Due"}</label><input type="datetime-local" data-field="due" value="${dl(it.due)}">
+        <label>${timed ? "Starts" : "Due"}</label><input type="datetime-local" data-field="due" value="${dl(it.due)}">
+        ${timed ? `<label>Ends</label><input type="datetime-local" data-field="end" value="${dl(it.end)}" min="${dl(it.due)}">` : ""}
         ${sched ? "" : `<label>Estimate</label>${seg("est", [[15, "15m"], [30, "30m"], [60, "1h"], [120, "2h"], [240, "4h"]], it.est)}`}
         ${sched ? "" : `<label>Priority</label>${seg("pri", [[0, "–"], [1, "!"], [2, "!!"], [3, "!!!"]], it.pri)}`}
         ${sched ? "" : `<label>Status</label>${seg("status", [["inbox", "inbox"], ["todo", "todo"], ["doing", "doing"], ["done", "done"]], it.status)}`}
@@ -1375,7 +1452,7 @@
 
   /* ─────────── render: key deck ─────────── */
   function renderBottom() {
-    const el = $("#bottom"), key = ui().guide;
+    const el = $("#bottom"), key = ui().guide + ":" + notesNum();
     if (el.dataset.key === key && el.innerHTML) return;
     el.dataset.key = key; mBottom(el);
   }
@@ -1499,6 +1576,14 @@
     const ov = $("#ov"); MO.leave(ov); ov.hidden = true; ov.innerHTML = ""; S.overlay = null;
     if (note) renderAll();
   }
+  // Leaving the overlay on top, by Esc or a click on the dimmed screen around it: a focus session's screen hides (in
+  // Lockdown it stays), a break shrinks to the top bar, a takeover waits for its answer, anything else closes.
+  function ovBack(how) {
+    if (S.overlay === "focus") { if (S.focus && S.focus.level !== "lockdown") { closeOv(); renderAll(); toast("Focus continues · the timer is in the island and the top bar"); } else { refuse($("#ov .display.big")); toast(`Lockdown · ${how === "Esc" ? "Esc" : "a click outside"} does nothing here`); } return; }
+    if (S.overlay === "brk") return ACTIONS.brkMin();
+    if (S.overlay === "takeover") { refuse($("#ov .takeover .big")); return toast("Answer the takeover first"); }
+    return closeOv();
+  }
   function dialog(title, hint, body, cls) { return `<div class="dialog panel ${cls || ""}" role="dialog" aria-label="${title}"><div class="ph"><span class="pt">${title}</span><span class="sp"></span><span class="cnt">${hint}</span><button class="btn ghost sm ov-x" data-act="closeOv" aria-label="Close">${ic("close")}</button></div><div class="pb">${body}</div></div>`; }
 
   // quick add
@@ -1506,7 +1591,20 @@
   // Capture modes: Item reads the quick-add grammar; Jot keeps what you type as a note (its first line the title); List
   // makes a checklist note, or one task per line. Tab switches mode and keeps the text.
   const QMODES = [["item", "Item", "plus"], ["jot", "Jot", "jot"], ["list", "List", "done"]];
+  // What you were typing stays on this device until it's added or you clear the box, so closing by mistake (Esc, a back
+  // button, a click outside) loses nothing: opening quick add empty brings it back. A day old and it's dropped.
+  const QA_DRAFT = "ca.qaDraft";
+  function qaDraft() {
+    let d = null; try { d = JSON.parse(localStorage.getItem(QA_DRAFT) || "null"); } catch (e) { d = null; }
+    return d && d.text && Date.now() - d.at < DAY ? d : null;
+  }
+  function qaKeep(clear) {
+    const text = clear ? "" : captureText();
+    try { if (text.trim()) localStorage.setItem(QA_DRAFT, JSON.stringify({ text, mode: S.qaMode, over: S.qaOver, listAs: S.qaListAs, at: Date.now() })); else localStorage.removeItem(QA_DRAFT); } catch (e) { /* storage off: no draft */ }
+  }
   function openQuick(prefill, mode, keep) {
+    const dr = !prefill && !keep && qaDraft();
+    if (dr) { prefill = dr.text; mode = mode || dr.mode; S.qaOver = dr.over || {}; S.qaListAs = dr.listAs; keep = true; }
     mode = mode || "item"; S.qaMode = mode; S.qaListAs = S.qaListAs || "note"; S.qaEdK = null;
     if (!keep || !S.qaOver) S.qaOver = {};
     const seg = `<div class="seg qa-mode" role="tablist" aria-label="What to capture">${QMODES.map(([v, l, i]) => `<button class="chip ${v === mode ? "on" : ""}" role="tab" aria-selected="${v === mode}" data-act="qaMode" data-v="${v}">${ic(i)}${l}</button>`).join("")}<span class="dim">Tab switches</span></div>`;
@@ -1521,7 +1619,7 @@
     openOv("quick", dialog("Quick add", `Enter add · Shift+Enter add + open · ${MOD}+Enter add + focus`, seg + `<div class="qa-wrap"><span class="qa-prompt">+</span><input id="qaIn" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Quick add" placeholder="pa3 130a fri 11:59p ~4h !!"><button class="btn primary" data-act="qaGo">${ic("plus")}Add<kbd>Enter</kbd></button></div>
       <div class="qa-parse" id="qaParse"></div><div class="qa-ed" id="qaEd" hidden></div><div class="qa-hl" id="qaHl"></div>
       <div class="tpl"><span class="dim">Templates</span>${TPL.map(([l, t], i) => `<button class="btn" data-act="tpl" data-i="${i}">${l}</button>`).join("")}</div>
-      <div class="qa-hl">Start with <span class="tk-note">note:</span> to keep it as a note. Grammar: course <span class="tk-course">130a</span> · date <span class="tk-date">fri / tmr / 11/12 / in 3d</span> · time <span class="tk-time">5pm</span> · estimate <span class="tk-estimate">~2h</span> · priority <span class="tk-priority">!!</span> · <span class="tk-tag">#tag</span> · <span class="tk-location">@place</span> · <span class="tk-whenfree">whenfree</span> moves it to the nearest open slot · words like <span class="tk-kindhint">hw lab quiz midterm read</span> set the kind. Title only is fine; it lands in the Inbox.</div>`));
+      <div class="qa-hl">Start with <span class="tk-note">note:</span> to keep it as a note. Grammar: course <span class="tk-course">130a</span> · date <span class="tk-date">fri / tmr / 11/12 / in 3d / next week</span> · time <span class="tk-time">5pm / 2-3pm / in 2h</span> · length <span class="tk-estimate">for 1h</span> · estimate <span class="tk-estimate">~2h</span> · priority <span class="tk-priority">!!</span> · <span class="tk-tag">#tag</span> · <span class="tk-location">@place</span> · <span class="tk-whenfree">whenfree</span> moves it to the nearest open slot · words like <span class="tk-kindhint">hw lab quiz midterm read</span> set the kind. Title only is fine; it lands in the Inbox.${PICS ? " Paste or drop a screenshot to fill this in from its text." : ""}</div>`));
     const inp = $("#qaIn"); inp.value = prefill || ""; inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); S.qaPrev = null; updateQuick(); CA.sound.whoosh();
   }
   // whenfree places the draft in the nearest free slot (E.fitFree), so the preview shows where it lands. `over` is what the
@@ -1556,7 +1654,7 @@
   function saveCapture(open) {
     const text = captureText(), mode = S.qaMode;
     if (!text.trim()) return refuse($(".qa-wrap"));
-    closeOv();
+    qaKeep(true); closeOv();
     if (mode === "jot") {
       const p = jotParts(text), it = addNote({ title: p.title, notes: p.body, tags: p.tags, links: p.links.map((u) => [E.linkLabel(u), u]), course: p.course });
       return open ? openNote(it.id, { focus: "end" }) : renderAll();
@@ -1572,6 +1670,7 @@
   }
   function switchMode(v) { if (v !== S.qaMode) { openQuick(captureText(), v, true); CA.sound.click(); } }
   function updateQuick() {
+    if (S.overlay === "quick") qaKeep();
     if (S.qaMode && S.qaMode !== "item") {
       const box = $("#qaParse"); if (!box) return;
       const text = captureText();
@@ -1591,7 +1690,9 @@
     const { d, auto } = draftFrom(inp.value, S.qaOver), c = cById(d.course || (auto && auto.id));
     const chips = [qaChip("title", `Title <b>${esc(d.title || (d.links[0] ? E.linkLabel(d.links[0]) : "…"))}</b>`), qaChip("kind", `Kind <b>${kLabel(d.kind)}</b>`)];
     chips.push(c ? qaChip("course", `Course <b>${esc(c.code)}</b>${!d.course && auto ? ` <i>auto · ${auto.why}</i>` : ""}`, "course", kc(c)) : qaNoCourse());
-    chips.push(qaChip("due", `${d.whenFree ? "Starts" : "Due"} <b>${d.due ? mDue(d.due) + " · " + E.fmtRel(d.due, Date.now()) : "none"}</b>${!d.due && !c ? " <i>→ Inbox</i>" : ""}`));
+    // a range (2-3pm) or "for 1h" gave it an end: it starts then and runs to the end
+    const till = d.end && !d.whenFree ? ` <i>to ${E.startOfDay(d.end) === E.startOfDay(d.due) ? mTime(d.end) : mDue(d.end)} · ${E.fmtDur(d.end - d.due)}</i>` : "";
+    chips.push(qaChip("due", `${d.whenFree || till ? "Starts" : "Due"} <b>${d.due ? mDue(d.due) + " · " + E.fmtRel(d.due, Date.now()) : "none"}</b>${till}${!d.due && !c ? " <i>→ Inbox</i>" : ""}`));
     if (d.whenFree) chips.push(qaChip("free", `When free <b>${mTime(d.due)}–${mTime(d.end)}</b> <i>${esc(freeWhy(d))}</i>`, "free"));
     if (d.est) chips.push(qaChip("est", `Estimate <b>${E.fmtDur(d.est * MIN)}</b>`));
     if (d.pri) chips.push(qaChip("pri", `Priority <b>${"!".repeat(d.pri)}</b>`));
@@ -1702,7 +1803,7 @@
       tags: d.tags, links: d.links.map((u) => [E.linkLabel(u), u]), location: d.location, notes: d.kind === "note" ? d.links.join("\n") : "", interrupt: "none", src: "manual", snoozed: null, created: now, updated: now };
     S.items.push(it); CA.store.save(it); S.flashId = it.id; S.sel = it.id; S.fx = { flip: true };
     if (quiet) return it;
-    remember({ label: "add", pairs: [[Object.assign(snap(it), { deleted: true }), snap(it)]], id: it.id });
+    remember({ label: "add", pairs: [[Object.assign(snap(it), { deleted: true }), snap(it)]], id: it.id, text });
     toast(`Added · ${esc(it.title)}${course ? " · " + cById(course).tag : ""}${it.due ? " · " + mDue(it.due) : " · Inbox"}${d.whenFree ? " · " + esc(freeWhy(d)) : ""}`, { undo: true });
     CA.sound.ok();
     if (mode === "open") { if (isNote(it)) setTimeout(() => openNote(it.id, { focus: "end" }), 0); else S.insp = true; }
@@ -2007,10 +2108,14 @@
         <aside class="ns-side" id="nsSide" aria-label="Outline and details"></aside></div>
       <div class="ns-foot" id="nsFoot"></div><div class="ns-menu" id="nsMenu" role="menu" hidden></div></div>`;
   }
+  // one synced item stops at 900 KB (cloud.rs MAX_DOC); a note that grows past it (pictures, drawings) says so once
+  const NOTE_SYNC = 900000;
   function noteSave(patch) {
     const n = S.note, it = n && find(n.id); if (!it) return;
+    const big = patch.notes != null && patch.notes.length > NOTE_SYNC && String(it.notes || "").length <= NOTE_SYNC;
     if (!n.kept) { n.kept = true; if (!S.items.includes(it)) S.items.push(it); }
     edit(it, patch); const st = $("#nsSt"); if (st) { st.textContent = "Saved"; MO.ack(st, "flash"); }
+    if (big) toast("This note is over 900 KB now, so it stays on this device and won't sync · smaller or fewer pictures bring it back", { ms: 9000 });
   }
   // the footer and the side panel follow the text, a frame after typing
   let noteRaf = 0;
@@ -2069,7 +2174,7 @@
         if (img) n.ed.replaceImg(img, out ? { src: out.src, w: drawPct(out.w, k) } : null);
         else if (out) n.ed.insertDrawing({ src: out.src, w: drawPct(out.w) });
         else n.ed.restoreLast();
-        if (out) { CA.sound.ok(); if (n.ed.md().length > 900000) toast("This note is over 900 KB now, so it stays on this device and won't sync", { ms: 9000 }); }
+        if (out) CA.sound.ok();
         else if (img) toast(`Drawing removed · ${esc(keyLabel("Mod+Z"))} brings it back`);
         noteInfo();
       },
@@ -2250,21 +2355,30 @@
   function aiTool() {
     const p = aiPrefs(), found = (S.aiTools || []).filter((x) => x.found), T = CA.ai.TOOLS;
     const pick = p.tool !== "chat" && LIVE && (found.find((x) => x.id === p.tool) || (!p.tool && found[0]));
-    if (pick) { const t = T.find((x) => x.id === pick.id), m = (t.models.find((x) => x[0] === p.model) || t.models[0])[1]; return { kind: "cli", id: t.id, label: `${t.name} · your ${t.sub} plan${p.model ? " · " + m : ""}` }; }
+    if (pick) {
+      const t = T.find((x) => x.id === pick.id), m = t.models.find((x) => x[0] === p.model) || t.models[0];
+      return { kind: "cli", id: t.id, model: m[0], models: t.models, label: `${t.name} · your ${t.sub} plan` };
+    }
     const s = CA.ai.SITES.find((x) => x[0] === p.site) || CA.ai.SITES[0];
     return { kind: "chat", id: s[0], label: `${s[1]} in your browser · copy and paste` };
   }
   function openAI(o) {
     o = o || {};
+    // an email or page from the browser (onAskAI) is its own context, so it asks in the dialog, not beside a note
+    if (o.source && S.overlay === "note") closeOv();
     const n = S.overlay === "note" && S.note ? S.note : null;
     if (o.note && (!n || n.id !== o.note)) { openNote(o.note); return openAI(Object.assign({}, o, { note: null })); }
     const host = n ? "side" : "ov", keep = S.ai && S.ai.host === host && S.ai.note === (n ? n.id : null) ? S.ai.run : null;
-    S.ai = { host, note: n ? n.id : null, ask: o.ask || (S.ai && S.ai.host === host ? S.ai.ask : ""), run: keep, setup: !!o.setup };
-    if (LIVE && !S.aiTools) CA.store.invoke("ai_tools").then((t) => { S.aiTools = t || []; aiRender(); }).catch(() => { S.aiTools = []; aiRender(); });
+    // a new email replaces the dialog's run, so the old one mustn't keep running on the user's plan
+    if (o.source && keep && keep.status === "running") CA.store.invoke("ai_cancel", { id: keep.id }).catch(() => {});
+    S.ai = { host, note: n ? n.id : null, ask: o.ask || (o.source ? "" : S.ai && S.ai.host === host ? S.ai.ask : ""), run: o.source ? null : keep, setup: !!o.setup,
+      source: o.source || (!n && S.overlay === "ai" && S.ai ? S.ai.source : null) }; // an email stays only while its dialog is open
+    // which CLIs are signed in decides who answers, so a run started from here waits for the list
+    const tools = LIVE && !S.aiTools ? CA.store.invoke("ai_tools").then((t) => { S.aiTools = t || []; }).catch(() => { S.aiTools = []; }).then(() => aiRender()) : null;
     if (n) { n.panel = "ai"; n.side = true; $("#nsBody").classList.add("side"); const b = $('#ov [data-act="noteSide"]'); if (b) b.classList.add("on"); }
     else openOv("ai", dialog("Ask AI", "Esc", `<div id="aiHost"></div>`, "ai-dlg"));
     aiRender(true);
-    if (o.ask && o.go) aiGo();
+    if (o.ask && o.go) { const a = S.ai; Promise.resolve(tools).then(() => { if (S.ai === a) aiGo(); }); }
   }
   function aiRender(focus) {
     const a = S.ai, host = a && (a.host === "side" ? (S.note && S.note.panel === "ai" && $("#nsSide")) : S.overlay === "ai" && $("#aiHost"));
@@ -2273,16 +2387,22 @@
     host.innerHTML = a.setup ? aiSetupHTML() : aiHTML(val);
     const inp = $("#aiIn"); if (inp && (focus || was === document.activeElement)) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
   }
+  // what goes to ai_run as the model: null lets the CLI use its own
+  const aiModelArg = (tool) => (tool.model && tool.model !== "cli" ? tool.model : null);
+  const aiModelRow = (tool) => tool.kind === "cli" && tool.models.length > 1
+    ? `<div class="ai-opt"><span class="dim">Model</span><div class="seg">${tool.models.map(([v, l]) => `<button class="chip ${tool.model === v ? "on" : ""}" data-act="aiModel" data-v="${v}" aria-pressed="${tool.model === v}">${l}</button>`).join("")}</div></div>` : "";
   function aiHTML(val) {
-    const a = S.ai, p = aiPrefs(), it = a.note && find(a.note), n = S.note && S.note.id === a.note ? S.note : null;
+    const a = S.ai, p = aiPrefs(), tool = aiTool(), it = a.note && find(a.note), n = S.note && S.note.id === a.note ? S.note : null;
     const sel = n && n.ed ? n.ed.selectionMD() : "", running = a.run && a.run.status === "running";
-    const presets = (it ? CA.ai.NOTE_PRESETS : CA.ai.PRESETS).map(([l], i) => `<button class="chip" data-act="aiPreset" data-i="${i}">${esc(l)}</button>`).join("");
+    const src = !it && a.source, srcChip = src ? `<span class="chip on static" title="${esc(src.url || src.title || "")}">${ic(src.kind === "email" ? "inbox" : "ext")}${esc(src.kind === "email" ? "This email" : src.kind === "selection" ? "The selection" : "This page")}${src.title ? " · " + esc(src.title.length > 40 ? src.title.slice(0, 39) + "…" : src.title) : ""}</span><button class="chip" data-act="aiDropSource" aria-label="Leave it out">${ic("close")}</button>` : "";
+    const presets = (it ? CA.ai.NOTE_PRESETS : src ? CA.ai.SOURCE_PRESETS : CA.ai.PRESETS).map(([l], i) => `<button class="chip" data-act="aiPreset" data-i="${i}">${esc(l)}</button>`).join("");
     const share = [["items", "Open items"], ["schedule", "Schedule"], ["courses", "Classes"]].map(([k, l]) => `<button class="chip ${p.share[k] ? "on" : ""}" data-act="aiShare" data-v="${k}" aria-pressed="${!!p.share[k]}">${l}</button>`).join("");
     return `<div class="ai">${a.host === "side" ? `<div class="ai-top"><span class="sub-h">${ic("ai")}Ask AI</span><span class="sp"></span><button class="btn ghost sm" data-act="noteOutline" title="Back to the outline">${ic("outline")}</button></div>` : ""}
-      <div class="ai-who"><span class="dim">Using</span><b>${esc(aiTool().label)}</b><button class="chip" data-act="aiSetup">Change</button></div>
+      <div class="ai-who"><span class="dim">Using</span><b>${esc(tool.label)}</b><button class="chip" data-act="aiSetup">Change</button></div>
+      ${aiModelRow(tool)}
       <div class="ai-pre">${presets}</div>
-      <textarea id="aiIn" rows="3" aria-label="Ask your AI" placeholder="${it ? "About this note, e.g. “make it a study guide with a checklist”" : "Anything, e.g. “plan tonight around the 130A homework”"}">${esc(val || "")}</textarea>
-      <div class="ai-share"><span class="dim">Shares</span>${it ? `<span class="chip on static">${ic("notes")}${sel ? "The selection" : "This note"}</span>` : ""}${share}</div>
+      <textarea id="aiIn" rows="3" aria-label="Ask your AI" placeholder="${it ? "About this note, e.g. “make it a study guide with a checklist”" : src ? "About " + CA.ai.SOURCE_NAMES[src.kind] + ", e.g. “add the due dates and skip the rest”" : "Anything, e.g. “plan tonight around the 130A homework”"}">${esc(val || "")}</textarea>
+      <div class="ai-share"><span class="dim">Shares</span>${srcChip}${it ? `<span class="chip on static">${ic("notes")}${sel ? "The selection" : "This note"}</span>` : ""}${share}</div>
       <div class="ai-go"><button class="btn primary" data-act="aiGo" ${running ? "disabled" : ""}>${ic("ai")}${running ? "Thinking…" : "Ask"}<kbd>${MOD} Enter</kbd></button>${running ? `<button class="btn" data-act="aiStop">Stop</button>` : ""}<span class="sp"></span><button class="btn ghost sm" data-act="aiRules" title="Notes tagged #ai are instructions your AI always gets">My AI rules</button></div>
       <div class="ai-out" id="aiOut">${aiOutHTML()}</div></div>`;
   }
@@ -2315,6 +2435,7 @@
       ask, now: `${DNL[d.getDay()]}, ${MNL[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}, ${mTime(d.getTime())} · ${CA.quarter.name}, week ${weekInfo().wk}`,
       note: it ? { title: it.title, notes: n && n.ed ? n.ed.md() : it.notes, course: (courseOf(it) || {}).code, tags: it.tags.filter((t) => t.toLowerCase() !== "pinned") } : null,
       selection: n && n.ed ? n.ed.selectionMD() : "",
+      source: !it && a.source ? a.source : null,
       items: p.share.items ? ranked().slice(0, 25).map((r) => line(r.it)) : [],
       schedule: p.share.schedule ? scheduleItems().filter((x) => x.due < soon).slice(0, 14).map((x) => `- ${mDue(x.due)}${x.end ? " to " + mTime(x.end) : ""} · ${iLabel(x)}: ${x.title}${courseOf(x) ? " · " + courseOf(x).code : ""}${x.location ? " @ " + x.location : ""}`) : [],
       courses: p.share.courses ? S.courses.filter((c) => c.included).map((c) => `- ${c.code} (${c.tag}): ${c.title}`) : [],
@@ -2332,7 +2453,7 @@
     const sys = CA.ai.system(S.items), prompt = CA.ai.prompt(ctx), tool = aiTool(), p = aiPrefs();
     const r = (a.run = { id: CA.store.uuid(), text: "", status: "running", t0: Date.now(), applied: {}, media });
     if (tool.kind === "cli") {
-      CA.store.invoke("ai_run", { id: r.id, tool: tool.id, prompt, system: sys, model: p.model || null, effort: p.effort || null }).then((res) => {
+      CA.store.invoke("ai_run", { id: r.id, tool: tool.id, prompt, system: sys, model: aiModelArg(tool), effort: p.effort || null }).then((res) => {
         if (a.run !== r) return;
         r.text = res.text || r.text; r.status = res.error ? "error" : "done"; r.err = res.error; r.hint = res.hint ? esc(res.hint) : ""; r.usage = res.usage || "";
         if (!res.error) CA.sound.ding(); aiRender(); // the carriage's bell at the end of the reply
@@ -2363,6 +2484,13 @@
       else made.push(addNote({ title: x.title || NT().titleOf(x.body) || "AI note", notes: x.body, course: it ? it.course : null }, { quiet: true }));
       r.applied[i] = true;
     });
+    // what came from an email or page links back to it
+    const back = !it && a.source && a.source.url;
+    if (back) made.forEach((m) => {
+      if (isNote(m)) { if (!m.notes.includes(back)) { m.notes = m.notes.replace(/\s+$/, "") + `\n\n[${a.source.kind === "email" ? "The email" : "Source"}](${back})`; CA.store.save(m); } return; }
+      if (m.links.some((l) => l[1] === back)) return;
+      m.links.push([a.source.kind === "email" ? "Email" : E.linkLabel(back), back]); CA.store.save(m);
+    });
     if (made.length) {
       remember({ label: "AI " + (made.length > 1 ? made.length + " new items" : "new " + (isNote(made[0]) ? "note" : "item")), pairs: made.map((x) => [Object.assign(snap(x), { deleted: true }), snap(x)]), id: made[0].id });
       const notes = made.filter(isNote);
@@ -2370,6 +2498,17 @@
       S.fx = { flip: true }; if (S.overlay !== "note") renderAll();
     }
     CA.sound.ok(); aiOutSoon();
+  }
+  // Collegiapp for Firefox sent an email, a page or a selection (bridge.rs /v1/ask): Ask AI opens with it attached,
+  // and `go` asks at once (the extension's one-click "Set it up")
+  function onAskAI(p) {
+    if (!p || !p.source) return;
+    const ask = p.ask === "setup" || (!p.ask && p.go) ? CA.ai.sourcePreset(0, p.source.kind) : p.ask || "";
+    const go = () => { if (S.overlay && S.overlay !== "ai" && S.overlay !== "note") closeOv(); openAI({ source: p.source, ask, go: !!(p.go && ask) }); };
+    // a dialog with something typed in it stays open; the email waits behind a toast
+    const typed = S.overlay && S.overlay !== "ai" && S.overlay !== "note" && [...document.querySelectorAll("#ov input:not([type=checkbox]):not([type=radio]), #ov textarea")].some((x) => x.value.trim());
+    if (typed) return toast(`From Firefox · ${esc(p.source.title || "an email")}`, { ms: 12000, actions: [["Open in Ask AI", go]] });
+    go();
   }
   function aiStop() { const r = S.ai && S.ai.run; if (!r || r.status !== "running") return; CA.store.invoke("ai_cancel", { id: r.id }).catch(() => {}); r.status = "error"; r.err = "Stopped"; aiRender(); }
   function aiRules() {
@@ -2390,13 +2529,13 @@
       <p class="dim">Collegiapp uses the chatbot plan you already pay for. No API key, nothing billed per use, and only what you share goes to it.</p>
       ${T.map(row).join("")}
       <div class="ai-tool${cur.kind === "chat" ? " on" : ""}"><div><b>Chat website</b> <span class="dim">· any plan, copy and paste</span><div class="seg">${CA.ai.SITES.map(([id, l]) => `<button class="chip ${cur.kind === "chat" && cur.id === id ? "on" : ""}" data-act="aiSite" data-v="${id}">${l}</button>`).join("")}</div></div></div>
-      ${ct && ct.models.length > 1 ? `<div class="ai-opt"><span class="dim">Model</span><div class="seg">${ct.models.map(([v, l]) => `<button class="chip ${p.model === v ? "on" : ""}" data-act="aiModel" data-v="${v}">${l}</button>`).join("")}</div></div>` : ""}
+      ${aiModelRow(cur)}
       ${ct && ct.id === "claude" ? `<div class="ai-opt"><span class="dim">Effort</span><div class="seg">${[["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]].map(([v, l]) => `<button class="chip ${p.effort === v ? "on" : ""}" data-act="aiEffort" data-v="${v}">${l}</button>`).join("")}</div></div>` : ""}
       ${cur.kind === "cli" ? `<div class="ai-go"><button class="btn" data-act="aiTest">${ic("ai")}Test it</button><span class="dim" id="aiTestSt"></span></div>` : ""}</div>`;
   }
   function aiTest() {
-    const st = $("#aiTestSt"), tool = aiTool(), p = aiPrefs(); if (st) st.textContent = "Asking…";
-    CA.store.invoke("ai_run", { id: CA.store.uuid(), tool: tool.id, prompt: "Reply with the single word: ready", system: "You are a connection test. Reply with one word.", model: p.model || null, effort: "low" })
+    const st = $("#aiTestSt"), tool = aiTool(); if (st) st.textContent = "Asking…";
+    CA.store.invoke("ai_run", { id: CA.store.uuid(), tool: tool.id, prompt: "Reply with the single word: ready", system: "You are a connection test. Reply with one word.", model: aiModelArg(tool), effort: "low" })
       .then((res) => { const s = $("#aiTestSt"); if (s) s.innerHTML = res.error ? `<span class="badc">${esc(res.error)}</span>` : `Works · replied “${esc((res.text || "").trim().slice(0, 40))}”${res.usage ? " · " + esc(res.usage) : ""}`; })
       .catch((e) => { const s = $("#aiTestSt"); if (s) s.innerHTML = `<span class="badc">${esc(String(e))}</span>`; });
   }
@@ -2438,21 +2577,34 @@
     closeOv();
     level = level || ui().focusLevel || "hard";
     if (!LIVE) return beginFocus(id, min, level, null);
-    CA.store.invoke("start_focus", { minutes: min, level }).then((st) => beginFocus(id, min, level, st)).catch((e) => toast("Focus did not start · " + esc(String(e))));
+    const it = find(id);
+    CA.store.invoke("start_focus", { minutes: min, level, task: it ? it.title : null }).then((st) => beginFocus(id, min, level, st)).catch((e) => toast("Focus did not start · " + esc(String(e))));
   }
   function beginFocus(id, min, level, st) {
     const now = Date.now();
-    S.focus = { id, start: st ? Date.parse(st.started_at) : now, end: st ? Date.parse(st.ends_at) : now + min * MIN, min, level, killed: 0 };
+    const it = find(id), start = st ? Date.parse(st.started_at) : now;
+    // `grace`: until then any level ends without the phrase and counts nothing, for an F pressed by mistake (focus.rs GRACE_SECS)
+    S.focus = { id, start, end: st ? Date.parse(st.ends_at) : now + min * MIN, min, level, killed: 0, grace: start + 2 * MIN, was: it && it.status };
     S.brk = null; // focusing ends a break
-    const it = find(id); if (it && it.status !== "done") edit(it, { status: "doing" });
+    if (it && it.status !== "done") edit(it, { status: "doing" });
     CA.sound.ok(); showFocus(true); renderAll();
     CA.fx.osd("▶︎", "Play", $("#ov .focus")); // the tape starts
   }
   // End a session: the Rust session first (a Hard one refuses without the phrase), then the screen.
   function endFocus(completed, phrase) {
-    if (!LIVE || !S.focus) return finishFocus(completed);
-    CA.store.invoke("end_focus", { phrase: phrase || null }).then(() => finishFocus(completed)).catch((e) => { if (S.focus) S.focus.brk = 0; toast(esc(String(e))); });
+    if (!LIVE || !S.focus) return !completed && S.focus && Date.now() < S.focus.grace ? cancelFocus() : finishFocus(completed);
+    CA.store.invoke("end_focus", { phrase: phrase || null }).then((st) => (st && st.ended_reason === "cancelled" ? cancelFocus() : finishFocus(completed))).catch((e) => { if (S.focus) S.focus.brk = 0; toast(esc(String(e))); });
   }
+  // A session ended in its grace period: it never happened. No minutes, no done screen, the task's status back.
+  function cancelFocus() {
+    const f = S.focus; if (!f) return;
+    S.focus = null;
+    const it = find(f.id); if (it && it.status === "doing" && f.was && f.was !== "doing") edit(it, { status: f.was });
+    if (f.brk) return startBreak(f.brk, f.id);
+    if (S.overlay === "focus") closeOv();
+    toast("Focus cancelled"); CA.sound.click(); renderAll();
+  }
+  const foEndLabel = (f) => (Date.now() < f.grace ? "Cancel focus" : f.level === "soft" ? "End early" : "End early…");
   function onFocusTick(st) {
     const f = S.focus; if (!f || !st || !st.active) return;
     f.end = Date.parse(st.ends_at);
@@ -2467,7 +2619,7 @@
       <div class="display big${f.end - Date.now() <= MIN ? " hot" : ""}"><span class="d-lbl">Time left</span><span class="d-num fo-time num" data-cd data-f="clock" data-t="${f.end}"></span></div>
       <div class="fo-bar meter" id="foBar">${Array.from({ length: 24 }, (_, i) => `<i style="--i:${i}"></i>`).join("")}</div>
       <div class="fo-log" id="foLog"></div>
-      <div class="nb" style="justify-content:center"><button class="btn" data-act="foAdd">+5 min</button>${f.level !== "lockdown" ? `<button class="btn" data-act="foMin">Minimize to island<kbd>Esc</kbd></button>` : ""}<button class="btn primary" data-act="foDone">${ic("check")}Task done</button>${f.level === "soft" ? `<button class="btn" data-act="foBreak">${ic("pause")}Break<kbd>B</kbd></button>` : ""}<button class="btn" data-act="foEnd">End early…</button>${LIVE ? "" : `<button class="btn ghost" data-act="foSkip">Demo: finish now</button>`}</div>
+      <div class="nb" style="justify-content:center"><button class="btn" data-act="foAdd">+5 min</button>${f.level !== "lockdown" ? `<button class="btn" data-act="foMin">Minimize to island<kbd>Esc</kbd></button>` : ""}<button class="btn primary" data-act="foDone">${ic("check")}Task done</button>${f.level === "soft" ? `<button class="btn" data-act="foBreak">${ic("pause")}Break<kbd>B</kbd></button>` : ""}<button class="btn" data-act="foEnd">${foEndLabel(f)}</button>${LIVE ? "" : `<button class="btn ghost" data-act="foSkip">Demo: finish now</button>`}</div>
       <div class="fo-exit" id="foExit" hidden><span class="dim">Type “${PHRASE}” to quit early:</span><input id="foPhrase" autocomplete="off" spellcheck="false" aria-label="Exit phrase"></div></div>`, "full");
     focusBar();
     if (fresh) MO.ack($("#ov .display.big"), "boot");
@@ -2562,7 +2714,7 @@
     const c = courseOf(it), lbl = `${c ? c.tag + " " : ""}${it.title}`, trip = tripTo(it), leave = trip ? "leave by " + mTime(trip.leave) : "";
     const zoom = (it.links || []).find((l) => /zoom/i.test(l[0]));
     if (level === "nudge") {
-      toast(`${ic("bell")}${esc(lbl)} in ${cdText(it.due - Date.now())}${it.location ? " · " + esc(it.location) : ""}${leave ? " · " + leave : ""}`, { ms: 9000, ring: true, actions: [...(zoom ? [["Zoom", () => openLink(zoom[1])]] : []), ["Snooze 5m", () => { S.alerted[it.id] = false; if (LIVE) setTimeout(() => { const x = find(it.id); if (x && x.due > Date.now()) fireAlert(x, "nudge"); }, 5 * MIN); toast("I'll remind you again in 5 min"); }]] });
+      toast(`${ic("bell")}${esc(lbl)} in ${cdText(it.due - Date.now())}${it.location ? " · " + esc(it.location) : ""}${leave ? " · " + leave : ""}`, { ms: 9000, ring: true, open: it.id, actions: [...(zoom ? [["Zoom", () => openLink(zoom[1])]] : []), ["Snooze 5m", () => { S.alerted[it.id] = false; if (LIVE) setTimeout(() => { const x = find(it.id); if (x && x.due > Date.now()) fireAlert(x, "nudge"); }, 5 * MIN); toast("I'll remind you again in 5 min"); }]] });
       CA.sound.beep(); return;
     }
     CA.sound.alarm();
@@ -2570,7 +2722,7 @@
     if (level === "takeover") {
       openOv("takeover", `<div class="takeover"><div class="fo-top">Interrupt · takeover</div><div class="big">Get up.</div><div class="fo-task">${esc(lbl)}</div><div class="display big bad"><span class="d-lbl">Starts in</span><span class="d-num num" data-cd data-f="clock" data-t="${it.due}"></span></div>${locBanner(it, trip)}<div class="dim">This screen stays until you answer</div><div class="actions">${acts}</div><div id="skipWhy"></div></div>`, "full");
     } else {
-      openOv("alert", `<div class="dialog panel alertbox sm"><div class="ph"><span class="pt">${ic("bell")}${iLabel(it)} soon</span><span class="sp"></span><span class="cnt">Alert</span></div><div class="pb"><div class="nx-t">${esc(lbl)}</div><div class="display"><span class="d-lbl">Starts in</span><span class="d-num num" data-cd data-f="clock" data-t="${it.due}"></span></div>${locBanner(it, trip)}<div class="actions">${acts}</div><div id="skipWhy"></div></div></div>`);
+      openOv("alert", `<div class="dialog panel alertbox sm"><div class="ph"><span class="pt">${ic("bell")}${iLabel(it)} soon</span><span class="sp"></span><span class="cnt">Alert</span></div><div class="pb"><div class="nx-t" data-act="showItem" data-id="${it.id}" role="button" tabindex="0" title="Show it">${esc(lbl)}</div><div class="display"><span class="d-lbl">Starts in</span><span class="d-num num" data-cd data-f="clock" data-t="${it.due}"></span></div>${locBanner(it, trip)}<div class="actions">${acts}</div><div id="skipWhy"></div></div></div>`);
     }
     updateCountdowns(); MO.ack($("#ov .display"), "boot");
   }
@@ -2583,7 +2735,7 @@
     for (const it of S.items) {
       if (!E.SCHEDULED(it.kind) || it.interrupt === "none" || S.alerted[it.id] || !E.matchItem(it, [], ctx())) continue;
       const d = it.due - S.now;
-      if (d > 0 && d <= 10 * MIN) { S.alerted[it.id] = true; if (!S.overlay) fireAlert(it, it.interrupt); else toast(`◷ ${esc(it.title)} in ${cdText(d)}`); }
+      if (d > 0 && d <= 10 * MIN) { S.alerted[it.id] = true; if (!S.overlay) fireAlert(it, it.interrupt); else toast(`◷ ${esc(it.title)} in ${cdText(d)}`, { open: it.id }); }
     }
   }
 
@@ -2591,7 +2743,7 @@
   function onAlert(a) {
     const it = a && find(a.item_id); if (!it || S.alerted[it.id]) return;
     S.alerted[it.id] = true;
-    if (!S.overlay || a.level === "takeover") fireAlert(it, a.level); else toast(`◷ ${esc(it.title)} in ${cdText(it.due - Date.now())}`);
+    if (!S.overlay || a.level === "takeover") fireAlert(it, a.level); else toast(`◷ ${esc(it.title)} in ${cdText(it.due - Date.now())}`, { open: it.id });
   }
 
   /* ─────────── calendar feeds (src-tauri/src/feeds.rs) ─────────── */
@@ -2679,7 +2831,7 @@
     const st = S.cloud;
     if (!OWN || !st) return "";
     // the web app is "busy" until Firebase says who's signed in, so a signed-in page doesn't flash "Sign in"
-    const k = st.signing_in ? "wait" : st.signed_in ? (st.error ? "bad" : st.offline ? "off" : st.busy ? "busy" : "ok") : st.busy && st.configured ? "busy" : "out";
+    const k = st.signing_in ? "wait" : st.signed_in ? (st.error ? "bad" : st.offline || reconnecting(st) ? "off" : st.busy ? "busy" : "ok") : st.busy && st.configured ? "busy" : "out";
     const tip = st.signed_in ? [st.email || "Signed in", cloudLine(st), st.error].filter(Boolean).join(" · ")
       : k === "out" ? "Sign in to sync your list and notes across your devices" : cloudLine(st);
     const label = k === "out" ? '<span class="bl">Sign in</span>' : k === "wait" ? '<span class="bl">Signing in</span>' : "";
@@ -2690,12 +2842,15 @@
     if (el && el.outerHTML !== h) el.outerHTML = h;
     else if (!el && h && $("#top")) mTop($("#top"));
   }
+  // the app's stream to Firestore (listen.rs) dropped and is coming back; the web app has no "live"
+  const reconnecting = (st) => "live" in st && st.signed_in && !st.live && !st.busy;
   function cloudLine(st) {
     if (st.signing_in) return LIVE ? "Waiting for you to sign in on the page in your browser…" : "Signing in…";
     if (st.busy) return "Syncing…";
     if (!st.signed_in) return st.configured ? "Not signed in" : "Not set up";
-    const ago = st.last_sync ? "Synced " + agoText(Date.parse(st.last_sync)) : "Signed in";
-    return (st.offline ? "Offline · changes wait here" : ago) + (st.pending ? ` · ${st.pending} to upload` : "");
+    const ago = st.live ? "Live, changes come in as they happen" : st.last_sync ? "Synced " + agoText(Date.parse(st.last_sync)) : "Signed in";
+    const line = st.offline ? "Offline · changes wait here" : reconnecting(st) ? "Reconnecting · changes wait here" : ago;
+    return line + (st.pending ? ` · ${st.pending} to upload` : "");
   }
   // the status line's markup: while it syncs, a modem's send and receive lights flicker beside it (pocket.css .modem)
   const cloudStHTML = (st) => esc(cloudLine(st)) + (st.busy ? `<span class="modem" aria-hidden="true"><i data-l="SD"></i><i data-l="RD"></i></span>` : "");
@@ -3074,13 +3229,39 @@
     S.fx = { flip: true }; renderAll();
     return add.length;
   }
+  // A picture pasted or dropped on quick add, or on the app with nothing open, is read on this computer by Windows' own
+  // text recognition (src-tauri/src/ocr.rs). Its title, date, time and place become the quick add line, to check and
+  // add with Enter (E.fromPicture). A note's editor keeps pictures for itself.
+  const PICS = LIVE && WINOS;
+  const isPicFile = (f) => !!f && /^image\//.test(f.type);
+  const picTarget = () => PICS && (!S.overlay || (S.overlay === "quick" && S.qaMode === "item"));
+  function readPicture(file) {
+    if (S.overlay !== "quick") { openQuick("", "item", true); S.qaOver = {}; }
+    const inp = $("#qaIn"); if (!inp) return;
+    const ph = inp.placeholder, back = () => { const i = $("#qaIn"); if (i) i.placeholder = ph; };
+    inp.placeholder = "Reading the picture…";
+    file.arrayBuffer().then((buf) => CA.store.invoke("read_picture", new Uint8Array(buf))).then((lines) => {
+      back();
+      const i = $("#qaIn"); if (!i || S.overlay !== "quick" || S.qaMode !== "item") return;
+      const r = E.fromPicture(lines, Date.now(), S.courses);
+      if (!r) { CA.sound.nope(); return toast(lines.length ? "Found no title, date or time in the picture" : "Found no text in the picture"); }
+      qaEdClose(); S.qaOver = r.event ? { kind: "event" } : {};
+      i.value = r.line; i.focus(); i.setSelectionRange(r.line.length, r.line.length); updateQuick();
+      toast("Read from the picture · check it, then press Enter"); CA.sound.ok();
+    }).catch((err) => { back(); CA.sound.nope(); toast(esc(String((err && err.message) || err))); });
+  }
   // Pasting a link. A text field takes it as usual (quick add reads it as a link); the details' title and link box put it
   // on the item. With no field focused it goes on the item whose details are open or whose row is selected, else quick
-  // add opens with it and the caret in front, to type the rest.
+  // add opens with it and the caret in front, to type the rest. A picture with no text goes to readPicture.
   function onPaste(e) {
-    const t = e.target, text = (e.clipboardData && e.clipboardData.getData("text/plain")) || "";
-    if (!text.trim() || !t.closest || t.closest("#lab")) return;
+    const t = e.target, cd = e.clipboardData, text = (cd && cd.getData("text/plain")) || "";
+    if (!t.closest || t.closest("#lab")) return;
     const inField = /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable, it = S.sel && find(S.sel);
+    if (!text.trim()) {
+      const pic = !e.defaultPrevented && picTarget() && (!inField || t.id === "qaIn") && [...(cd && cd.files) || []].find(isPicFile);
+      if (pic) { e.preventDefault(); readPicture(pic); }
+      return;
+    }
     const refocus = (sel, end) => MO.after(() => {
       const f = $(sel); if (!f) return; f.focus(); if (!end) return;
       const r = document.createRange(), s = getSelection(); r.selectNodeContents(f); r.collapse(false); s.removeAllRanges(); s.addRange(r);
@@ -3150,11 +3331,21 @@
     if (!u) return toast("Nothing to undo");
     S.hist.splice(S.hist.indexOf(u), 1); S.redo.push(u);
     if (u.undo) u.undo(); else u.pairs.forEach(([b, a]) => put(a, b, "Undone " + u.label));
-    const kept = LIVE && u.pairs && u.pairs.some(([, a]) => !a.deleted);
+    const kept = LIVE && u.pairs && u.pairs.some(([, a]) => !a.deleted), up = eventBack(u);
     S.fx = { flip: true }; S.flashId = u.id || null;
-    toast("Undid " + u.label + (kept ? " · the undone version is in the trash" : ""), { actions: [["Redo", () => S.redo[S.redo.length - 1] === u && doRedo()], ...(kept ? [["Trash", openTrash]] : [])] });
+    if (up && up.id) { S.sel = up.id; S.insp = true; }
+    toast("Undid " + u.label + (up && up.text ? " · it's back in quick add to change" : kept ? " · the undone version is in the trash" : ""), { actions: [["Redo", () => S.redo[S.redo.length - 1] === u && doRedo()], ...(kept ? [["Trash", openTrash]] : [])] });
     renderAll();
+    if (up && up.text) openQuick(up.text);
     if (S.overlay || !CA.fx.track(true, $("#list"))) CA.sound.undo(); // the tape rewinds (fx.js), with its own sound
+  }
+  // Undoing a step on one event (or exam) pulls it up to change: its details when the undo leaves it on the list (an
+  // edit or a delete undone), or quick add with the words it was made from when the undo took it off (an add undone).
+  function eventBack(u) {
+    const p = u.pairs && u.pairs.length === 1 && u.pairs[0], was = p && p[0];
+    if (!was || !(E.SCHEDULED(was.kind) || was.kind === "exam")) return null;
+    if (!was.deleted) return find(was.id) ? { id: was.id } : null;
+    return u.text && !S.overlay ? { text: u.text } : null;
   }
   function doRedo() {
     const u = S.redo.pop(); if (!u) return toast("Nothing to redo");
@@ -3198,7 +3389,8 @@
     const host = $("#toasts"), t = document.createElement("div"), m = motion();
     let left = opts.ms || 4200, t0 = 0, timer = 0;
     t.className = "toast" + (opts.ring ? " ring" : ""); t._actions = opts.actions || []; t._step = opts.undo ? S.hist[S.hist.length - 1] : null;
-    t.innerHTML = `<span class="msg">${msg}</span>${opts.undo ? `<button class="btn" data-act="undo">Undo<kbd>${MOD}+Z</kbd></button>` : ""}${t._actions.map((a, i) => `<button class="btn" data-act="toastAct" data-i="${i}">${esc(a[0])}</button>`).join("")}${opts.undo && m ? `<i class="t-life" style="animation-duration:${left}ms"></i>` : ""}`;
+    const open = opts.open ? ` data-act="showItem" data-id="${opts.open}" role="button" tabindex="0" title="Show it"` : "";
+    t.innerHTML = `<span class="msg"${open}>${msg}</span>${opts.undo ? `<button class="btn" data-act="undo">Undo<kbd>${MOD}+Z</kbd></button>` : ""}${t._actions.map((a, i) => `<button class="btn" data-act="toastAct" data-i="${i}">${esc(a[0])}</button>`).join("")}${opts.undo && m ? `<i class="t-life" style="animation-duration:${left}ms"></i>` : ""}`;
     const old = [...host.children], tops = old.map((x) => x.getBoundingClientRect().top);
     host.appendChild(t); while (host.children.length > 4) host.firstChild.remove();
     if (m) old.forEach((x, i) => {
@@ -3375,6 +3567,7 @@
     open: (el) => openLink(el.dataset.url),
     linkDel: (el) => { const it = find(S.sel), i = +el.dataset.i, l = it && it.links[i]; if (!l) return; editStep(it, { links: it.links.filter((_, j) => j !== i) }, "link removal"); toast(`Link removed · ${esc(l[0])}`, { undo: true }); S.fx = { flip: true }; renderAll(); },
     undo: (el) => { const t = el.closest(".toast"); if (t && t._step) doUndo(t._step); if (t) t.remove(); }, toastAct: (el) => { const t = el.closest(".toast"); const a = t && t._actions[+el.dataset.i]; if (a) a[1](); if (t) t.remove(); },
+    showItem: (el) => { const t = el.closest(".toast"); if (t) t.remove(); showItem(el.dataset.id); },
     sortAs: (el) => {
       const it = find(el.dataset.id); if (!it) return;
       editStep(it, { kind: el.dataset.v, status: "todo" });
@@ -3429,9 +3622,13 @@
     foAdd: () => {
       if (!LIVE) { S.focus.end += 5 * MIN; return showFocus(false); }
       CA.store.invoke("extend_focus", { minutes: 5 }).then((st) => { S.focus.end = Date.parse(st.ends_at); showFocus(false); }).catch((e) => toast(esc(String(e))));
-    }, foMin: () => { closeOv(); renderAll(); toast("Focus continues · the timer is in the island and the top bar"); },
+    }, foMin: () => {
+      closeOv(); renderAll();
+      if (!TAURI || MOBILE) return toast("Focus continues · the timer is in the top bar");
+      TAURI.core.invoke("show_island").catch(() => {}); ACTIONS.winMin();
+    },
     foDone: () => { const it = find(S.focus.id); if (it && it.status !== "done") { editStep(it, { status: "done" }, "done"); } focusDone(it); },
-    foEnd: () => { if (S.focus.level === "soft") return endFocus(false); const x = $("#foExit"); x.hidden = false; $("#foPhrase").focus(); },
+    foEnd: () => { if (S.focus.level === "soft" || Date.now() < S.focus.grace) return endFocus(false); const x = $("#foExit"); x.hidden = false; $("#foPhrase").focus(); },
     foSkip: () => { S.focus.end = Date.now(); finishFocus(true); }, foBreak: () => takeBreak(5),
     brk: (el) => startBreak(+el.dataset.min || 5, el.dataset.id), brkShow: () => showBreak(false),
     brkAdd: () => { S.brk.end += 5 * MIN; S.brk.min += 5; showBreak(false); },
@@ -3441,8 +3638,9 @@
     alertSkip: (el) => { $("#skipWhy").innerHTML = `<div class="actions sm" style="justify-content:center;margin-top:.5em"><span class="dim">Why?</span>${["sick", "watching recording", "exam prep", "other"].map((w) => `<button class="chip" data-act="skipWhy" data-w="${w}">${w}</button>`).join("")}</div>`; },
     skipWhy: (el) => { closeOv(); toast(`Skip logged · “${esc(el.dataset.w)}” · shows in your weekly review`); },
     island: () => { S.islandOpen = !S.islandOpen; renderIsland(); CA.sound.click(); },
+    islandKey: () => TAURI.core.invoke("toggle_island").then((on) => toast(on ? "Island on · right-click it for more" : "Island hidden")).catch((e) => toast(esc(String(e)))),
     tdone: (el) => { const t = target(); if (t) toggleDone(t.id); else refuse(el); }, tsnooze: (el) => { const t = target(); if (t) openSnooze(t.id); else refuse(el); },
-    qaGo: () => { const v = $("#qaIn").value; if (!v.trim()) return refuse($(".qa-wrap")); closeOv(); addFromText(v, null, false, S.qaOver); renderAll(); },
+    qaGo: () => { const v = $("#qaIn").value; if (!v.trim()) return refuse($(".qa-wrap")); qaKeep(true); closeOv(); addFromText(v, null, false, S.qaOver); renderAll(); },
     calMode: (el) => {
       if (S.cal.mode === el.dataset.v) return;
       S.cal.mode = el.dataset.v; if (S.cal.at != null && S.cal.mode === "month") { const d = new Date(S.cal.at); S.cal.at = new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }
@@ -3474,10 +3672,12 @@
     // AI
     aiGo, aiStop, aiApply: (el) => aiApply(el.dataset.i), aiRules, aiTest,
     aiPreset: (el) => {
-      const pr = (S.ai.note ? CA.ai.NOTE_PRESETS : CA.ai.PRESETS)[+el.dataset.i], inp = $("#aiIn"); if (!pr || !inp) return;
-      inp.value = pr[1]; S.ai.ask = pr[1];
-      if (/: $/.test(pr[1])) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } else aiGo();
+      const src = !S.ai.note && S.ai.source, pr = (S.ai.note ? CA.ai.NOTE_PRESETS : src ? CA.ai.SOURCE_PRESETS : CA.ai.PRESETS)[+el.dataset.i], inp = $("#aiIn"); if (!pr || !inp) return;
+      const ask = src ? CA.ai.sourcePreset(+el.dataset.i, src.kind) : pr[1];
+      inp.value = ask; S.ai.ask = ask;
+      if (/: $/.test(ask)) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } else aiGo();
     },
+    aiDropSource: () => { S.ai.source = null; aiRender(true); },
     aiShare: (el) => { const p = aiPrefs(); p.share[el.dataset.v] = !p.share[el.dataset.v]; aiSet({ share: p.share }); aiRender(); },
     aiSetup: () => { S.ai.ask = ($("#aiIn") || {}).value || S.ai.ask; S.ai.setup = true; aiRender(); }, aiSetupX: () => { S.ai.setup = false; aiRender(true); },
     aiPick: (el) => { aiSet({ tool: el.dataset.v, model: "" }); aiRender(); }, aiSite: (el) => { aiSet({ tool: "chat", site: el.dataset.v }); aiRender(); },
@@ -3625,9 +3825,26 @@
     bindStrips();
     bindTabSort();
     bindSide();
+    // Clicking off something closes it, as Esc does: the dimmed screen around a note or a dialog (ovBack), the page's
+    // empty space beside the details (a phone's details sheet: anywhere above it), a note's export menu. It counts
+    // only when the press started there too, so a selection dragged out of a field and let go outside closes nothing.
+    let pressed = null;
+    document.addEventListener("pointerdown", (e) => { pressed = e.target; }, true);
+    const plainSpot = (t) => !t.closest("#side, [data-act], button, a, input, textarea, select, label, [contenteditable], [role=separator]");
+    function offClick(e) {
+      const t = e.target, ov = $("#ov"), m = $("#nsMenu");
+      if (m && !m.hidden && !t.closest('#nsMenu, [data-act="noteMenu"]')) m.hidden = true;
+      if (pressed !== t) return false;
+      if (S.overlay) { if (t !== ov || ov.classList.contains("full")) return false; ovBack("click"); return true; }
+      const insp = $("#insp"); if (!S.insp || insp.hidden || !$("#content").contains(t) || insp.contains(t)) return false;
+      const sheet = getComputedStyle(insp).position === "fixed";
+      if (!sheet && !plainSpot(t)) return false;
+      S.insp = false; renderAll(); return true;
+    }
     document.addEventListener("click", (e) => {
       if (Date.now() < S.noClickUntil) { e.preventDefault(); return; } // a swipe or long-press just ended
-      const radial = $("#radial"); if (!radial.hidden && !e.target.closest("#radial")) closeRadial();
+      const radial = $("#radial"); if (!radial.hidden && !e.target.closest("#radial")) { closeRadial(); if (!e.target.closest("[data-act]")) return; }
+      else if (offClick(e)) { e.preventDefault(); return; }
       const a = e.target.closest("[data-act]"); if (!a || !ACTIONS[a.dataset.act]) return;
       if (a.closest("#lab")) return;
       if (a.dataset.act === "island" && e.target.closest(".is-more")) return;
@@ -3709,8 +3926,16 @@
       }
       const f = t.dataset && t.dataset.field; if (!f || !t.closest("#insp")) return;
       const it = find(S.sel); if (!it) return;
-      if (f === "due") editStep(it, { due: t.value ? new Date(t.value).getTime() : null });
-      else if (f === "course") editStep(it, { course: t.value || null });
+      // a new start moves the end with it, so the length stays; an end has to come after the start
+      if (f === "due") {
+        const due = t.value ? new Date(t.value).getTime() : null;
+        editStep(it, { due, end: due != null && it.due != null && it.end != null ? it.end + (due - it.due) : due == null ? null : it.end });
+      } else if (f === "end") {
+        const end = t.value ? new Date(t.value).getTime() : null;
+        // not saved, and the field keeps what you typed, since a half-typed date can be before the start for a moment
+        if (end != null && it.due != null && end <= it.due) { toast(`Not saved · it has to end after it starts (${esc(mTime(it.due))})`); return refuse(t); }
+        editStep(it, { end });
+      } else if (f === "course") editStep(it, { course: t.value || null });
       else editStep(it, { [f]: t.value });
       S.fx = { flip: true }; renderAll(); MO.ack($(`#insp [data-field="${f}"]`), "saved");
     });
@@ -3726,6 +3951,16 @@
     document.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); walk(e.button === 3 ? -1 : 1); } });
     document.addEventListener("keydown", onKey);
     document.addEventListener("paste", onPaste);
+    // a file dragged over the window lands in the note editor (editor.js) or a file field; anywhere else it's refused,
+    // rather than the web view opening the file in place of the app
+    const fileDrag = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files") && !(e.target.closest && e.target.closest("input[type=file]"));
+    const picDrag = (e) => picTarget() && [...e.dataTransfer.items].some((i) => i.kind === "file" && /^image\//.test(i.type));
+    document.addEventListener("dragover", (e) => { if (fileDrag(e) && !e.defaultPrevented) { e.preventDefault(); e.dataTransfer.dropEffect = picDrag(e) ? "copy" : "none"; } });
+    document.addEventListener("drop", (e) => {
+      if (!fileDrag(e)) return;
+      const taken = e.defaultPrevented, pic = !taken && picTarget() && [...e.dataTransfer.files].find(isPicFile);
+      e.preventDefault(); if (pic) readPicture(pic);
+    });
     document.addEventListener("keyup", (e) => { if (e.key === "Alt") hideTips(); });
     window.addEventListener("blur", hideTips);
     window.addEventListener("resize", () => renderAll());
@@ -3786,7 +4021,7 @@
     if (k === "Escape") return onEsc(e);
 
     // inputs with their own key handling
-    if (t.id === "qaIn" && k === "Enter") { e.preventDefault(); const v = t.value; if (!v.trim()) return refuse($(".qa-wrap")); closeOv(); addFromText(v, e.shiftKey ? "open" : mod ? "focus" : null, false, S.qaOver); if (!(mod && v.trim())) renderAll(); return; }
+    if (t.id === "qaIn" && k === "Enter") { e.preventDefault(); const v = t.value; if (!v.trim()) return refuse($(".qa-wrap")); qaKeep(true); closeOv(); addFromText(v, e.shiftKey ? "open" : mod ? "focus" : null, false, S.qaOver); if (!(mod && v.trim())) renderAll(); return; }
     if (t.id === "qaEdIn" && k === "Enter") { e.preventDefault(); return ACTIONS.qaEdSave(); }
     if (t.id === "palIn") {
       if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault(); S.palI = Math.max(0, Math.min(S.palList.length - 1, S.palI + (k === "ArrowDown" ? 1 : -1))); updatePalette(); }
@@ -3862,12 +4097,7 @@
     }
     if (hideTips()) return;
     if (S.overlay === "quick" && S.qaEdK) return qaEdClose(true); // the chip's strip first, then the dialog
-    if (S.overlay) {
-      if (S.overlay === "focus") { if (S.focus && S.focus.level !== "lockdown") { closeOv(); renderAll(); toast("Focus continues · the timer is in the island and the top bar"); } else { refuse($("#ov .display.big")); toast("Lockdown · Esc does nothing here"); } return; }
-      if (S.overlay === "brk") return ACTIONS.brkMin();
-      if (S.overlay === "takeover") { refuse($("#ov .takeover .big")); return toast("Answer the takeover first"); }
-      return closeOv();
-    }
+    if (S.overlay) return ovBack("Esc");
     if (S.sideEdit) return sideEdit(false);
     if (S.sideOver) return sideToggle(false);
     const t = e.target;
@@ -3885,6 +4115,8 @@
     if (mn !== minute) { if (minute) $$(".dv-now, .timeline .nowln").forEach((el) => MO.ack(el, "blip")); minute = mn; }
     const run = S.overlay === "focus" ? S.focus : S.overlay === "brk" ? S.brk : null, fo = run && $("#ov .display.big");
     if (fo && (run.end - S.now <= MIN) !== fo.classList.contains("hot")) { fo.classList.toggle("hot"); if (fo.classList.contains("hot")) { MO.ack(fo, "boot"); CA.sound.beep(); } }
+    const fe = S.overlay === "focus" && S.focus && $('#ov [data-act="foEnd"]');
+    if (fe && fe.textContent !== foEndLabel(S.focus)) fe.textContent = foEndLabel(S.focus);
     if (S.focus && S.now >= S.focus.end) endFocus(true);
     if (S.brk && S.now >= S.brk.end) finishBreak();
     if (S.ticks % 8 === 0) { S.coachI++; const c = $("#coach"); if (c) c.innerHTML = "Tip: " + TIPS[S.coachI % TIPS.length]; }
@@ -3908,7 +4140,7 @@
     CA.store.onChange(() => reload());
     CA.store.on("alert", onAlert);
     CA.store.on("focus-tick", onFocusTick);
-    CA.store.on("focus-ended", (st) => { if (S.focus) finishFocus(!!st && st.ended_reason === "completed"); });
+    CA.store.on("focus-ended", (st) => { if (S.focus) st && st.ended_reason === "cancelled" ? cancelFocus() : finishFocus(!!st && st.ended_reason === "completed"); });
     CA.store.on("update-available", onUpdate);
     CA.store.on("update-progress", onUpdateProgress);
     CA.store.on("update-check", () => checkUpdate(true));
@@ -3919,15 +4151,17 @@
     CA.store.on("pair-request", openPair);
     CA.store.on("note-changed", onNoteChanged);
     CA.store.on("ai-chunk", onAIChunk);
+    CA.store.on("ask-ai", onAskAI);
     CA.store.on("power-off", onPowerOff);
     CA.store.on("cloud", onCloud); CA.store.invoke("cloud_status").then((st) => { S.cloud = st; paintCloudKey(); }).catch(() => {});
     CA.store.on("start-win-key", (on) => { if (S.settings) S.settings.start_win_key = on; });
     CA.store.invoke("bridge_pending").then((ps) => { if (ps && ps[0] && !S.overlay) openPair(ps[0]); }).catch(() => {});
     // a Do first row picked in Pocket Start (start.html): show it, after a reload in case Start just added it
-    CA.store.on("open-item", (id) => reload().then(() => { if (find(id)) { S.sel = id; S.insp = true; renderAll(); } }));
+    CA.store.on("open-item", (id) => reload().then(() => showItem(id)));
     // the island menu's "Take notes": a note for the class or event it shows
     CA.store.on("note-for", (id) => { const it = find(id); if (it) noteFor(it); });
     CA.store.invoke("focus_blocklist").then((l) => { S.blocklist = l || []; }).catch(() => {});
+    window.addEventListener("focus", loadQuizzes); loadQuizzes();
     reload();
   }
   // Closing the window (or Quit in the tray) turns the screen off like a tube first (fx.js); the window goes once it's

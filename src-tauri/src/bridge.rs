@@ -9,6 +9,8 @@
 //!   POST /v1/canvas            classes and work (collegiapp_core::pocketcanvas::Push)
 //!                              -> { added, updated, unchanged, items }
 //!   POST /v1/capture {text, url, title, notes}   quick add -> { title }
+//!   POST /v1/ask {ask, go, source: {kind, title, from, date, url, text}}   opens Ask AI with that
+//!                              email, page or selection attached ("ask-ai" to the UI) -> { shown }
 //!   POST /v1/work              one piece of work from its page, with an estimate, priority and
 //!                              notes (collegiapp_core::pocketcanvas::Send) -> { item, added }
 //!   POST /v1/work/find {refs}  whether that work is here already -> { item } (null when not)
@@ -383,6 +385,7 @@ mod http {
             }
             ("POST", "/v1/canvas") => canvas(app, &r.body),
             ("POST", "/v1/capture") => capture(app, &r.body),
+            ("POST", "/v1/ask") => ask(app, &r.body),
             ("POST", "/v1/work") => work(app, &r.body),
             ("POST", "/v1/work/find") => find(app, &r.body),
             ("GET", "/v1/dofirst") => (200, json!(crate::commands::do_first(app.state()))),
@@ -569,6 +572,52 @@ mod http {
         (200, json!({ "title": title }))
     }
 
+    /// Something to read with Ask AI, from a browser: an email, a page or a selection. The window
+    /// comes up with it attached and the user's own AI answers, so nothing is applied unseen.
+    fn ask(app: &AppHandle, body: &[u8]) -> (u16, Value) {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Source {
+            kind: String,
+            title: String,
+            from: String,
+            date: String,
+            url: String,
+            text: String,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Ask {
+            ask: String,
+            go: bool,
+            source: Source,
+        }
+        let a: Ask = serde_json::from_slice(body).unwrap_or_default();
+        let s = a.source;
+        if s.text.trim().is_empty() && a.ask.trim().is_empty() {
+            return (400, json!({ "error": "nothing to ask about" }));
+        }
+        let cut = |t: String, n: usize| -> String { t.trim().chars().take(n).collect() };
+        let kind = match s.kind.as_str() {
+            "email" | "page" | "selection" => s.kind,
+            _ => "page".to_string(),
+        };
+        let url = if s.url.starts_with("http") {
+            cut(s.url, 2000)
+        } else {
+            String::new()
+        };
+        crate::tray::show_main(app);
+        let _ = app.emit_to(
+            "main",
+            "ask-ai",
+            json!({ "ask": cut(a.ask, 4000), "go": a.go, "source": {
+                "kind": kind, "title": cut(s.title, 200), "from": cut(s.from, 200),
+                "date": cut(s.date, 80), "url": url, "text": cut(s.text, 24000) } }),
+        );
+        (200, json!({ "shown": true }))
+    }
+
     /// An assistant's tasks, assignments, classes and events: thin handlers over
     /// collegiapp_core::items.
     mod items {
@@ -612,7 +661,12 @@ mod http {
             };
             let state = app.state::<SharedState>();
             let g = lock(&state);
-            match g.data.items.iter().find(|it| it.id == id && core::is_item(it)) {
+            match g
+                .data
+                .items
+                .iter()
+                .find(|it| it.id == id && core::is_item(it))
+            {
                 Some(it) => (200, json!({ "item": core::row(it, &g.data.courses) })),
                 None => missing(),
             }
@@ -692,11 +746,15 @@ mod http {
                 }
             };
             match done {
-                Ok((r, true, deleted)) => match crate::commands::changed_by(app, &state, "assistant")
-                {
-                    Ok(()) => (200, json!({ "item": r, "changed": true, "deleted": deleted })),
-                    Err(e) => (500, json!({ "error": e })),
-                },
+                Ok((r, true, deleted)) => {
+                    match crate::commands::changed_by(app, &state, "assistant") {
+                        Ok(()) => (
+                            200,
+                            json!({ "item": r, "changed": true, "deleted": deleted }),
+                        ),
+                        Err(e) => (500, json!({ "error": e })),
+                    }
+                }
                 Ok((r, false, _)) => (200, json!({ "item": r, "changed": false })),
                 Err(e) => (400, json!({ "error": e })),
             }

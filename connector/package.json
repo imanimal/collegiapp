@@ -1,0 +1,7 @@
+{
+  "name": "collegiapp-connector",
+  "private": true,
+  "description": "Collegiapp's hosted MCP connector for Claude in the cloud",
+  "engines": { "node": "22.x" },
+  "scripts": { "test": "node copy-ui.js && node test.js" }
+}

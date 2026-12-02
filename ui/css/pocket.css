@@ -190,6 +190,9 @@ html[data-backdrop="desktop"] .screen {
 .bset-b8 .cloudkey[data-st="out"] { background: linear-gradient(to bottom, color-mix(in srgb, var(--accent) 24%, var(--surface-2)), color-mix(in srgb, var(--accent) 15%, var(--surface-2))); }
 .mtop .cloudkey[data-st="out"] .bl { display: inline; }
 .bset-b8 .cloudkey:not([data-st="out"], [data-st="wait"]) { padding-inline: .6em; }
+/* the island key (app.js mTop): the floating island on and off, icon only */
+.islandkey { flex: none; }
+.bset-b8 .islandkey { padding-inline: .6em; }
 .cloudkey .ck-dot { display: none; position: absolute; top: .32em; right: .32em; width: .48em; height: .48em; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--ck-ring); }
 .cloudkey:is([data-st="ok"], [data-st="busy"], [data-st="off"], [data-st="bad"]) .ck-dot { display: block; }
 .cloudkey[data-st="busy"] .ck-dot { background: var(--accent); animation: blink calc(var(--m) * 1000ms + 1ms) steps(1, end) infinite; }
@@ -198,6 +201,8 @@ html[data-backdrop="desktop"] .screen {
 .cloudkey[data-st="wait"] .i { animation: blink calc(var(--m) * 1000ms + 1ms) steps(1, end) infinite; }
 .mtop .display.clock { flex: none; flex-direction: row; padding: .34em .7em .3em; border-radius: 6px; }
 .mtop .display.clock .d-num { font-size: calc(1.55em * var(--num-scale)); }
+.mtop .notekey.on { color: var(--text); background: var(--accent-soft); }
+@container (max-width: 72em) { .mtop .notekey .bl { display: none; } }
 @container (max-width: 64em) { .mtop .display.clock { display: none; } }
 @container (max-width: 50em) { .mtop :is(.search .ph-t, .search kbd, .crumb .ctx) { display: none; } .mtop .search { flex: none; min-width: 0; padding: .55em; } }
 @container (max-width: 34em) { .mtop .brandmark > span:last-child, .mtop .btn .bl { display: none; } }
@@ -450,9 +455,9 @@ button.cchip { border: 0; cursor: pointer; }
 .display.big .d-num { font-size: calc(6.4em * var(--num-scale)); }
 
 /* ───────────── up next ───────────── */
-.live { display: flex; align-items: center; gap: .55em; padding: .5em .75em; border-radius: 9px; background: var(--accent-soft); color: var(--text-2); font-size: .88em; margin-bottom: .75em; white-space: nowrap; cursor: pointer; }
-.live b { color: var(--text); font-weight: 600; }
-.live .lt { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.nowbar { display: flex; align-items: center; gap: .55em; padding: .5em .75em; border-radius: 9px; background: var(--accent-soft); color: var(--text-2); font-size: .88em; margin-bottom: .75em; white-space: nowrap; cursor: pointer; }
+.nowbar b { color: var(--text); font-weight: 600; }
+.nowbar .lt { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ldot { width: .6em; height: .6em; border-radius: 50%; background: var(--accent); flex: none; animation: ping calc(var(--m) * 1.8s + 1ms) steps(4, end) infinite; }
 @keyframes ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); } 70%, 100% { box-shadow: 0 0 0 .6em transparent; } }
 html[data-motion="0"] .ldot { animation: none; box-shadow: 0 0 0 .2em color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -686,14 +691,11 @@ html[data-motion="0"] .ldot { animation: none; box-shadow: 0 0 0 .2em color-mix(
    height) from --t (hours since midnight) and keeps the grid's font size, so the em in --hh means the same everywhere;
    text sizes go on the spans inside. Blocks share the width by lane, deadlines are flags across the column, the now line
    and the free stretch before the next thing move with the clock (updateCountdowns). */
-.dv-head { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: space-between; gap: .7em 1.2em; padding-top: .7em; }
-.dv-day { display: flex; flex-direction: column; gap: .1em; min-width: 0; }
-.dv-day b { font-size: 1.3em; font-weight: 700; color: var(--text); line-height: 1.15; }
-.dv-day span { color: var(--text-2); }
-.dv-day .dim { color: var(--text-3); font-size: .86em; }
-.dv-lcd { flex: 0 1 17em; min-width: 11em; margin: 5px 5px 5px 0; }
-.dv-lcd .d-num { font-size: 1.5em; }
-.dv-lcd .d-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the countdown at the bar's right end: the LCD at one line's height (the ring outside it needs the 5px margin) */
+.dv-next { flex: 0 1 auto; flex-direction: row; justify-content: flex-start; align-items: baseline; gap: .6em; min-width: 0; max-width: 24em; margin: 5px 5px 5px auto; padding: .32em .75em; border: 0; font: inherit; text-align: left; cursor: pointer; }
+.dv-next .d-lbl { flex: none; white-space: nowrap; }
+.dv-next .d-num { flex: none; font-size: calc(1.15em * var(--num-scale)); text-shadow: none; }
+.dv-next .d-sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dv-empty { margin-top: .7em; padding: .7em .9em; border-radius: 8px; background: var(--surface-2); font-size: .9em; }
 .dayv { --hh: 3.4em; --gut: 4.4em; position: relative; margin-top: .7em; padding: .7em 0 .9em; }
 .dv-grid { position: relative; height: calc(24 * var(--hh)); }
@@ -753,7 +755,7 @@ html[data-motion="0"] .dv-ev.live .dv-et::before { animation: none; }
 .dv-gap b { font-family: var(--font-mono); color: var(--ok); }
 @container (max-width: 30em) {
   .dayv { --hh: 3em; --gut: 3.6em; }
-  .dv-lcd { flex-basis: 100%; }
+  .dv-next { flex-grow: 1; max-width: none; margin-left: 5px; }
   .dv-fi { max-width: 100%; }
 }
 /* ───────────── inspector ─────────────
@@ -833,6 +835,8 @@ button.pc:focus-visible, button.pc.on { outline: 2px solid var(--accent); outlin
 .helpgrid kbd { width: 8em; text-align: center; flex: none; }
 .toast { background: var(--surface); color: var(--text); border-radius: 10px; padding: .55em .6em .55em .8em; box-shadow: var(--drop); font-size: .92em; animation: toastIn calc(var(--m) * 260ms + 1ms) ease-out; }
 .toast .msg .i { color: var(--accent); }
+.toast .msg[data-act], .alertbox .nx-t[data-act] { cursor: pointer; }
+.toast .msg[data-act]:hover, .alertbox .nx-t[data-act]:hover { text-decoration: underline; text-underline-offset: .2em; }
 .toast .btn { font-size: .86em; }
 .toast.out { animation: toastOut calc(var(--m) * 220ms + 1ms) ease-in forwards; }
 @keyframes toastIn { from { transform: translateY(30%); opacity: 0; } }
@@ -1431,7 +1435,7 @@ html[data-motion="0"] .ai-dots i { animation: none; opacity: .7; }
   .sd-add:hover, .sd-tg:hover, .pb-b:hover { background: var(--surface-2); color: var(--text); }
   .sd-grip:hover::after { opacity: 1; }
   .chip:hover { border-color: color-mix(in srgb, var(--text) 35%, var(--line)); color: var(--text); }
-  .row:not(.sel):hover, .ag:hover, .live:hover { background: var(--surface-2); }
+  .row:not(.sel):hover, .ag:hover, .nowbar:hover { background: var(--surface-2); }
   .mrow button.chk:hover { border-color: var(--accent); color: var(--accent); }
   .wi:hover { background: var(--bg2); }
   .mi:hover { background: var(--bg2); }
