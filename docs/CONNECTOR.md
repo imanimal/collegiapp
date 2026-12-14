@@ -6,7 +6,7 @@ Claude Duet and claude.ai run in Anthropic's cloud, so they can't reach the app 
 https://collegiapp-connector.vercel.app/mcp
 ```
 
-It has the same tools as the desktop one (search, read and write notes, search and change items, add events and tasks, list classes), but it works on the list you sync to your Google account, so your computers can be off. The app picks up what Claude changed on its next sync.
+It has the same tools as the desktop one (search, read and write notes, search and change items, add events and tasks, make and change projects, list classes), but it works on the list you sync to your Google account, so your computers can be off. The app picks up what Claude changed on its next sync.
 
 Quizzes aren't here. Pocket Quiz has its own connector at `https://pocketquiz-connector.vercel.app/mcp` and syncs its own library.
 
@@ -24,7 +24,7 @@ To cut Claude off, remove the connector in Claude.
 
 - **Sign-in** is OAuth 2.1 with PKCE and dynamic client registration. `/oauth/authorize` sends the browser to `link.html` on the web app (Google sign-in only runs there) in `mcp` mode. The page signs in with Google and posts Google's ID token to the connector's `/oauth/done`, and only to an address in `link.js`'s `SVC` list: no `svc` (or `svc=collegiapp`) is this connector, `svc=pocketquiz` is Pocket Quiz's, and anything else is an error on the page. The connector starts its own Firebase session with it, like the desktop app, and gives Claude a code. Clients may only send the browser back to claude.ai, claude.com, anthropic.com or localhost.
 - **No database.** Client ids, codes and tokens are records sealed with AES-GCM under the `CONNECTOR_KEY` environment variable (`seal.js`). They carry the Firebase session, and the connector reads and writes Firestore as you, so `firestore.rules` still apply.
-- **Data** (`data.js`, `routes.js`) is the sync's own documents. It answers the bridge's `/v1/...` routes, so `server.js` `makeTools` serves the tools unchanged. Searching and quick add go through `ui/js/engine.js`; the notes and items rules are ported from the core's `notes.rs` and `items.rs`, so change those together.
+- **Data** (`data.js`, `routes.js`) is the sync's own documents. It answers the bridge's `/v1/...` routes, so `server.js` `makeTools` serves the tools unchanged. Searching and quick add go through `ui/js/engine.js`; the notes, items and projects rules are ported from the core's `notes.rs`, `items.rs` and `plans.rs`, so change those together.
 - **Time zone** comes from the browser you signed in with and travels in the token. Requests take turns in each instance because each sets `process.env.TZ`.
 
 ## Deploy

@@ -218,11 +218,53 @@ pub fn spawn_ticker(app: AppHandle) {
             // skip the launch tick: the UI is still loading and would miss the event
             if !first {
                 check_alerts(&app);
+                remind_projects(&app);
             }
             first = false;
             thread::sleep(TICK);
         }
     });
+}
+
+/// When the day's project reminders go out, in local hours: the morning one says what today
+/// holds and how far behind you are, the evening one only speaks while today's steps are open.
+const REMIND_MORNING: u32 = 9;
+const REMIND_EVENING: u32 = 20;
+
+/// Project reminders already sent since the app started, by local day and which one.
+#[derive(Default)]
+pub struct RemindLog(Mutex<HashSet<(chrono::NaiveDate, bool)>>);
+
+/// The day's project reminders (`collegiapp_core::plans::digest`), each once a day, as system
+/// notifications: they are for when you aren't looking at the app. An app started after 9:00
+/// sends the morning one then.
+fn remind_projects(app: &AppHandle) {
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let evening = now.hour() >= REMIND_EVENING;
+    if now.hour() < REMIND_MORNING {
+        return;
+    }
+    let log = app.state::<RemindLog>();
+    if !log
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert((now.date_naive(), evening))
+    {
+        return;
+    }
+    let digest = {
+        let state = app.state::<SharedState>();
+        let items = lock(&state).data.visible_items();
+        collegiapp_core::plans::digest(&items, now.fixed_offset())
+    };
+    let Some(d) = digest.filter(|d| !evening || !d.today.is_empty()) else {
+        return;
+    };
+    use tauri_plugin_notification::NotificationExt;
+    let (title, body) = d.words(evening);
+    let _ = app.notification().builder().title(title).body(body).show();
 }
 
 fn check_alerts(app: &AppHandle) {

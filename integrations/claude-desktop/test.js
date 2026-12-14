@@ -3,7 +3,11 @@
 "use strict";
 const http = require("http"), fs = require("fs"), os = require("os"), path = require("path"), assert = require("assert"), { spawn } = require("child_process");
 
-const notes = [], things = [], tokens = new Set(), asks = [];
+const notes = [], things = [], tokens = new Set(), asks = [], sent = [];
+const STEP = { id: "s1", title: "Setup part 1", status: "done", due: "2026-12-15T07:59:00Z", behind: false, est_minutes: 45, notes: "", links: [] };
+const PROJECT = { id: "p1", title: "Winter break plan", class: null, archived: false, notes: "Python and Linux", links: ["https://example.com/plan"], done: 1, total: 3, behind: 1, today: 0,
+  start: "2026-12-15T07:59:00Z", end: "2026-12-17T07:59:00Z", next_checkpoint: ["First commit", "2026-12-17T07:59:00Z"],
+  checkpoints: [Object.assign({}, STEP, { id: "c1", title: "First commit", status: "todo", due: "2026-12-17T07:59:00Z", steps: [STEP, Object.assign({}, STEP, { id: "s2", title: "Terminal basics", status: "todo", behind: true })] })], steps: [] };
 let polls = 0;
 const bridge = http.createServer((req, res) => {
   let body = "";
@@ -45,6 +49,9 @@ const bridge = http.createServer((req, res) => {
       return out(200, { item: row(thing), changed: !!(json.status || json.due) });
     }
     if (p === "/v1/classes") return out(200, { classes: [{ id: "c", code: "CMPSC 130A", title: "Algorithms", aliases: ["algo"], quarter: "F26", hidden: false }] });
+    if (req.method === "GET" && p === "/v1/projects") return out(200, { projects: [PROJECT] });
+    if (req.method === "GET" && p === "/v1/projects/p1") return out(200, { project: PROJECT });
+    if (req.method === "POST" && p === "/v1/projects/p1") { sent.push(json); return out(200, { project: PROJECT, changed: true, added: 1, edited: 2, dropped: 0 }); }
     if (p === "/v1/capture") return out(200, { title: json.text.split(" ")[0] });
     out(404, { error: "not found" });
   });
@@ -88,7 +95,7 @@ bridge.listen(0, "127.0.0.1", async () => {
     assert.match(init.result.instructions, /COLLEGIAPP MARKDOWN/);
     srv.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     const tools = (await rpc("tools/list")).result.tools.map((t) => t.name);
-    assert.deepStrictEqual(tools, ["search_notes", "read_note", "create_note", "append_to_note", "update_note", "search_items", "read_item", "add_item", "update_item", "list_classes", "add_tasks"]);
+    assert.deepStrictEqual(tools, ["search_notes", "read_note", "create_note", "append_to_note", "update_note", "search_items", "read_item", "add_item", "update_item", "list_projects", "read_project", "create_project", "update_project", "list_classes", "add_tasks"]);
 
     // the first call pairs (two at once share the request), then goes through
     const [made, found] = await Promise.all([call("create_note", { title: "Heaps", text: "- [ ] read 6.1", class: "algo", tags: ["exam"], pinned: true }), call("search_notes", { query: "zzz" })]);
@@ -101,6 +108,11 @@ bridge.listen(0, "127.0.0.1", async () => {
     assert.match((await call("append_to_note", { id: "n1", text: "- [ ] heapify" })).text, /Added to "Heaps"/);
     assert.match((await call("read_note", { id: "n1" })).text, /---\n- \[ \] read 6.1\n\n- \[ \] heapify$/);
     assert.match((await call("update_note", { id: "n1", title: "Heaps and heapsort" })).text, /Changed "Heaps and heapsort"/);
+    assert.match((await call("list_projects", {})).text, /"Winter break plan" \(id p1\) · 1\/3 done · 1 behind/);
+    const proj = (await call("read_project", { id: "p1" })).text;
+    assert.ok(proj.includes('Checkpoint [ ] "First commit" (id c1)') && proj.includes('- [x] "Setup part 1" (id s1)') && /Terminal basics.*behind/.test(proj), proj);
+    assert.match((await call("update_project", { id: "p1", ops: [{ op: "shift", days: 2, junk: 1 }, { op: "edit", id: "s2", status: "done" }] })).text, /1 added, 2 changed/);
+    assert.deepStrictEqual(sent[0].ops, [{ op: "shift", links: [], days: 2 }, { op: "edit", links: [], id: "s2", status: "done" }]);
     assert.match((await call("list_classes", {})).text, /CMPSC 130A · Algorithms \(also algo\) · F26/);
     assert.strictEqual((await call("add_tasks", { tasks: ["pa3 130a fri", "read ch6 tmr"] })).text, 'Added to Collegiapp: "pa3", "read".');
 

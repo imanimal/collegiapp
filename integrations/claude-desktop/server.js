@@ -35,6 +35,7 @@ const INSTRUCTIONS = `Collegiapp is the user's planner and notes app (they're a 
 - Notes tagged #ai hold the user's standing rules for notes an AI writes: search "#ai" before writing and follow them.
 - update_note with text replaces the whole note (the old text goes to the app's trash). Read it first and keep every fact, link, number, date and checkbox the user wrote unless they asked you to drop it. Prefer append_to_note for additions.
 - Everything else on the user's list (tasks, assignments, exams, classes, events, appointments) is an item. Look before you act: search_items finds them (its query takes words plus kind:event, due:today, due<=week, course:130a, status:todo), read_item shows one in full, update_item changes, finishes (status done) or deletes one, and add_item puts a new event or task on the list with real times. The user's Google Calendar events arrive as items too, and an item you add here shows in the app on every device they sync.
+- A project is a long-term plan the user follows a day at a time: small dated steps grouped under checkpoints (milestones). list_projects shows each with its progress and how many steps are behind, read_project shows every checkpoint and step with its id, create_project makes one in a single call, and update_project changes one with a batch of operations (add_step, add_checkpoint, edit, adopt, drop, shift). Read a project before you change it and name steps by id, so what the user checked off stays checked off. Keep each step small and concrete, something to do in one sitting on its day; a day off has no step. A missed step keeps its date and shows as behind until the user does it or you move it, so when they fall behind, replan with shift or edit instead of deleting.
 - Write times as the user's local time like 2026-11-04T14:00, or with an offset. Check today's date before you resolve "tomorrow" or "Friday".
 - File a note under a class when it's for one (list_classes shows them; a code like "CMPSC 130A" or an alias works).
 - The first call asks the user to click Allow in Collegiapp. If a tool says it's waiting for that, tell the user the code and to click Allow, then try again.
@@ -164,6 +165,42 @@ function itemLine(it) {
   return `- "${it.title}" (id ${it.id}) · ${[it.kind, it.status, it.class, span && (SCHEDULED.includes(it.kind) ? "" : "due ") + span, it.location && "at " + it.location,
     (it.tags || []).map((t) => "#" + t).join(" "), it.priority && "!".repeat(it.priority), it.source && it.source !== "manual" && "from " + it.source].filter(Boolean).join(" · ")}${it.notes ? "\n  " + it.notes.replace(/\s+/g, " ").slice(0, 160) : ""}`;
 }
+
+/* projects (collegiapp_core::plans) */
+const dayOf = (t) => (t ? new Date(t).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) : "no date");
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+function projectLine(p) {
+  const span = p.start ? (dayOf(p.start) === dayOf(p.end) ? dayOf(p.start) : `${dayOf(p.start)} to ${dayOf(p.end)}`) : "";
+  const next = p.next_checkpoint ? `next checkpoint: ${p.next_checkpoint[0]} (${dayOf(p.next_checkpoint[1])})` : "";
+  return `"${p.title}" (id ${p.id}) · ${[p.archived && "archived", p.class, `${p.done}/${p.total} done`, p.behind ? `${p.behind} behind` : !p.archived && p.total > p.done && "on track",
+    p.today && `${p.today} due today`, span, next].filter(Boolean).join(" · ")}`;
+}
+const BOX = { done: "[x]", dropped: "[-]" };
+function stepLine(s, pad) {
+  return `${pad}- ${BOX[s.status] || "[ ]"} "${s.title}" (id ${s.id}) · ${[dayOf(s.due), s.status === "doing" && "doing", s.behind && "behind", s.est_minutes && `~${s.est_minutes} min`].filter(Boolean).join(" · ")}`
+    + (s.notes ? `\n${pad}  ${s.notes.replace(/\s+/g, " ").slice(0, 200)}` : "") + (s.links && s.links.length ? `\n${pad}  links: ${s.links.join(", ")}` : "");
+}
+function projectText(p) {
+  const out = [projectLine(p)];
+  if (p.links && p.links.length) out.push("links: " + p.links.join(", "));
+  if (p.notes) out.push(p.notes);
+  out.push("---");
+  for (const c of p.checkpoints || []) {
+    out.push(`Checkpoint ${BOX[c.status] || "[ ]"} "${c.title}" (id ${c.id}) · ${[dayOf(c.due), c.behind && "behind"].filter(Boolean).join(" · ")}${c.notes ? "\n  " + c.notes.replace(/\s+/g, " ").slice(0, 200) : ""}`);
+    for (const s of c.steps) out.push(stepLine(s, "  "));
+  }
+  if (p.steps && p.steps.length) { out.push("Steps under no checkpoint"); for (const s of p.steps) out.push(stepLine(s, "  ")); }
+  return out.join("\n");
+}
+const STEP = { type: "object", properties: {
+  title: { type: "string", description: "Short and concrete, sentence case: one sitting's work" },
+  due: { type: "string", description: "The day it's for, like 2026-12-14" },
+  notes: { type: "string", description: "What to do, in a line or two" },
+  est_minutes: { type: "integer", minimum: 1 },
+  links: { type: "array", items: { type: "string" }, description: "Links to the lesson or material" },
+}, required: ["title", "due"] };
+const stepIn = (s) => { const o = { title: str(s && s.title), links: list(s && s.links) }; for (const k of ["due", "notes"]) if (s && typeof s[k] === "string") o[k] = s[k]; if (s && Number.isInteger(s.est_minutes)) o.est_minutes = s.est_minutes; return o; };
+const checkpointIn = (c) => Object.assign(stepIn(c), { steps: (Array.isArray(c && c.steps) ? c.steps : []).map(stepIn), links: undefined, est_minutes: undefined });
 
 // The tools over an `api(method, path, body)` that answers like the bridge's routes. Here it's the app on this
 // computer; the hosted connector (functions/, for Claude in the cloud) answers the same routes from Firestore.
@@ -339,6 +376,97 @@ const makeTools = (api) => [
       const r = await api("POST", "/v1/items/" + needId(a, "item"), e);
       if (r.deleted) return `Deleted "${r.item.title}" from Collegiapp (it's in the trash).`;
       return r.changed ? `Changed in Collegiapp:\n${itemLine(r.item)}` : `"${r.item.title}" already looked like that; nothing changed.`;
+    },
+  },
+  {
+    name: "list_projects",
+    title: "List projects",
+    description: "The user's projects in Collegiapp: long-term plans made of dated steps under checkpoints. Each shows its id, how many steps are done, how many are behind (missed and still open), how many are due today, its dates and its next checkpoint.",
+    inputSchema: { type: "object", properties: { include_archived: { type: "boolean", description: "Also archived projects (default false)" } } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(a) {
+      const ps = (await api("GET", "/v1/projects" + (a.include_archived ? "?all=1" : ""))).projects || [];
+      if (!ps.length) return "No projects in Collegiapp yet. create_project makes one.";
+      return `${plural(ps.length, "project")}:\n` + ps.map((p) => "- " + projectLine(p)).join("\n");
+    },
+  },
+  {
+    name: "read_project",
+    title: "Read a project",
+    description: "One project in full: its description and links, then every checkpoint and step in day order with its id, day and state ([x] done, [ ] open, \"behind\" when its day has passed). Read it before update_project so you can name steps by id.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "The project's id from list_projects" } }, required: ["id"] },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    async run(a) {
+      return projectText((await api("GET", "/v1/projects/" + needId(a, "project"))).project);
+    },
+  },
+  {
+    name: "create_project",
+    title: "Create a project",
+    description: "Make a project in Collegiapp in one call: a title, a short description, links, and its checkpoints, each with the dated steps that lead to it. Each step lands on the user's list on its day, beside the steps of their other projects, and a missed one stays as behind. Write steps small and concrete (one sitting each), give every step a day, and leave days off without a step. A checkpoint is a milestone that is plainly true or not (\"first commit is on GitHub\"), on the day it should be reached.",
+    inputSchema: { type: "object", properties: {
+      title: { type: "string", description: "Short, sentence case" },
+      notes: { type: "string", description: "What the project is for, in a few plain sentences" },
+      class: { type: "string", description: "A class to file it under: a code, an alias, or a number like 130a" },
+      links: { type: "array", items: { type: "string" }, description: "Links for the whole project, like the document with the full plan" },
+      checkpoints: { type: "array", description: "In day order", items: { type: "object", properties: {
+        title: { type: "string" }, due: { type: "string", description: "The day to reach it, like 2026-12-16" }, notes: { type: "string" },
+        steps: { type: "array", items: STEP, description: "The steps that lead to this checkpoint" },
+      }, required: ["title", "due"] } },
+      steps: { type: "array", items: STEP, description: "Steps under no checkpoint" },
+    }, required: ["title"] },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async run(a) {
+      const b = { title: str(a.title), links: list(a.links), checkpoints: (Array.isArray(a.checkpoints) ? a.checkpoints : []).map(checkpointIn), steps: (Array.isArray(a.steps) ? a.steps : []).map(stepIn) };
+      for (const k of ["notes", "class"]) if (typeof a[k] === "string") b[k] = a[k];
+      const p = (await api("POST", "/v1/projects", b)).project;
+      return `Made the project in Collegiapp:\n${projectText(p)}`;
+    },
+  },
+  {
+    name: "update_project",
+    title: "Change a project",
+    description: "Change a project: title, notes, class, add_links and archived change the project itself, then ops run in order, all or nothing. Each op is an object with op set to: \"add_step\" (title, due, and optionally checkpoint, notes, est_minutes, links); \"add_checkpoint\" (title, due, and optionally notes and steps); \"edit\" (id of a step or checkpoint, then any of title, due, notes, append_notes, est_minutes, links, status, checkpoint) to rename, move to another day, finish or reopen one; \"adopt\" (id of an item already on the list from search_items, and optionally checkpoint) to make that item a step of this project, keeping its state; \"drop\" (id) to remove one (it goes to the app's trash; a dropped checkpoint leaves its steps); \"shift\" (days, and optionally from and checkpoint) to move every step and checkpoint that is still open by that many days, only those due on or after from, only that checkpoint and its steps. Steps you don't name keep their state, and a shift never moves finished ones. To split a step, edit it into the first half and add_step the rest. Archiving drops the steps still open.",
+    inputSchema: { type: "object", properties: {
+      id: { type: "string", description: "The project's id from list_projects" },
+      title: { type: "string" },
+      notes: { type: "string", description: "Replaces the project's description" },
+      append_notes: { type: "string" },
+      class: { type: "string", description: "Empty takes it out of its class" },
+      add_links: { type: "array", items: { type: "string" } },
+      archived: { type: "boolean", description: "true when it's finished or abandoned; false brings it back" },
+      ops: { type: "array", items: { type: "object", properties: {
+        op: { type: "string", enum: ["add_step", "add_checkpoint", "edit", "adopt", "drop", "shift"] },
+        id: { type: "string", description: "edit, drop: the step's or checkpoint's id from read_project; adopt: an item's id from search_items" },
+        title: { type: "string" },
+        due: { type: "string", description: "A day like 2026-12-14" },
+        notes: { type: "string" },
+        append_notes: { type: "string" },
+        est_minutes: { type: "integer", minimum: 0 },
+        links: { type: "array", items: { type: "string" } },
+        status: { type: "string", enum: ["todo", "doing", "done", "dropped"] },
+        checkpoint: { type: "string", description: "A checkpoint's id: where an added or edited step goes (empty takes it out), or the one a shift moves" },
+        steps: { type: "array", items: STEP, description: "add_checkpoint: its steps" },
+        days: { type: "integer", description: "shift: days later; negative is earlier" },
+        from: { type: "string", description: "shift: only what is due on or after this day" },
+      }, required: ["op"] } },
+    }, required: ["id"] },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    async run(a) {
+      const u = { add_links: list(a.add_links) };
+      for (const k of ["title", "notes", "append_notes", "class"]) if (typeof a[k] === "string") u[k] = a[k];
+      if (typeof a.archived === "boolean") u.archived = a.archived;
+      u.ops = (Array.isArray(a.ops) ? a.ops : []).map((o) => {
+        const x = { op: str(o && o.op), links: list(o && o.links) };
+        for (const k of ["id", "title", "due", "notes", "append_notes", "status", "checkpoint", "from"]) if (o && typeof o[k] === "string") x[k] = o[k];
+        for (const k of ["est_minutes", "days"]) if (o && Number.isInteger(o[k])) x[k] = o[k];
+        if (o && Array.isArray(o.steps)) x.steps = o.steps.map(stepIn);
+        return x;
+      });
+      const r = await api("POST", "/v1/projects/" + needId(a, "project"), u);
+      if (!r.changed) return `"${r.project.title}" already looked like that; nothing changed.`;
+      const did = [r.added && `${r.added} added`, r.edited && `${r.edited} changed`, r.dropped && `${r.dropped} dropped`].filter(Boolean).join(", ");
+      return `Changed the project in Collegiapp${did ? ` (${did})` : ""}:\n${projectText(r.project)}`;
     },
   },
   {

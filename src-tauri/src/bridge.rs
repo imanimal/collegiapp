@@ -22,6 +22,11 @@
 //!   POST /v1/notes/<id>        replace, append to, retitle, file, tag, pin or archive it
 //!                              (collegiapp_core::notes::Edit) -> { note, changed }
 //!   GET  /v1/classes           the classes notes and items can be filed under -> { classes }
+//!   GET  /v1/projects?all=1    projects with their progress (collegiapp_core::plans) -> { projects }
+//!   GET  /v1/projects/<id>     one project with its checkpoints and steps -> { project }
+//!   POST /v1/projects          a new project (plans::NewProject) -> { project }
+//!   POST /v1/projects/<id>     change it with a batch of operations (plans::Update)
+//!                              -> { project, changed, added, edited, dropped }
 //!
 //! Note writes are the assistant's (`items-changed` from "assistant", and `note-changed` with the
 //! id, so an open editor takes the new text); text a write replaces goes to the trash.
@@ -377,6 +382,14 @@ mod http {
                 notes::edit(app, &p["/v1/notes/".len()..], &r.body, who)
             }
             ("GET", "/v1/classes") => notes::classes(app),
+            ("GET", "/v1/projects") => projects::list(app, query),
+            ("POST", "/v1/projects") => projects::create(app, &r.body, who),
+            ("GET", p) if p.starts_with("/v1/projects/") => {
+                projects::read(app, &p["/v1/projects/".len()..])
+            }
+            ("POST", p) if p.starts_with("/v1/projects/") => {
+                projects::edit(app, &p["/v1/projects/".len()..], &r.body, who)
+            }
             ("GET", "/v1/items") => items::list(app, query),
             ("POST", "/v1/items") => items::create(app, &r.body, who),
             ("GET", p) if p.starts_with("/v1/items/") => items::read(app, &p["/v1/items/".len()..]),
@@ -616,6 +629,137 @@ mod http {
                 "date": cut(s.date, 80), "url": url, "text": cut(s.text, 24000) } }),
         );
         (200, json!({ "shown": true }))
+    }
+
+    /// An assistant's projects: thin handlers over collegiapp_core::plans.
+    mod projects {
+        use chrono::{Local, Utc};
+        use collegiapp_core::plans::{self as core, NewProject, Update};
+        use serde_json::{json, Value};
+        use tauri::{AppHandle, Manager};
+        use uuid::Uuid;
+
+        use super::notes::param;
+        use crate::store::{lock, SharedState};
+
+        fn missing() -> (u16, Value) {
+            (
+                404,
+                json!({ "error": "no such project (list_projects shows their ids)" }),
+            )
+        }
+
+        pub(in super::super) fn list(app: &AppHandle, query: &str) -> (u16, Value) {
+            let all = param(query, "all").is_some_and(|v| v == "1" || v == "true");
+            let state = app.state::<SharedState>();
+            let g = lock(&state);
+            let d = &g.data;
+            let rows = core::list(&d.items, &d.courses, all, Local::now().fixed_offset());
+            (200, json!({ "projects": rows }))
+        }
+
+        pub(in super::super) fn read(app: &AppHandle, id: &str) -> (u16, Value) {
+            let Ok(id) = Uuid::parse_str(id.trim_matches('/')) else {
+                return missing();
+            };
+            let state = app.state::<SharedState>();
+            let g = lock(&state);
+            let d = &g.data;
+            match core::read(&d.items, &d.courses, id, Local::now().fixed_offset()) {
+                Ok(p) => (200, json!({ "project": p })),
+                Err(_) => missing(),
+            }
+        }
+
+        pub(in super::super) fn create(app: &AppHandle, body: &[u8], who: &str) -> (u16, Value) {
+            let n: NewProject = match serde_json::from_slice(body) {
+                Ok(n) => n,
+                Err(e) => return (400, json!({ "error": e.to_string() })),
+            };
+            let state = app.state::<SharedState>();
+            let made = {
+                let mut g = lock(&state);
+                let device = g.device_id();
+                core::create(&n, &g.data.courses, &Local, Utc::now(), &device).and_then(|items| {
+                    let (id, added) = (items[0].id, items.len() - 1);
+                    g.data.items.extend(items);
+                    let d = &g.data;
+                    core::read(&d.items, &d.courses, id, Local::now().fixed_offset())
+                        .map(|p| (p, added))
+                })
+            };
+            match made {
+                Ok((p, added)) => match crate::commands::changed_by(app, &state, "assistant") {
+                    Ok(()) => (
+                        200,
+                        json!({ "project": p, "changed": true, "added": added, "by": who }),
+                    ),
+                    Err(e) => (500, json!({ "error": e })),
+                },
+                Err(e) => (400, json!({ "error": e })),
+            }
+        }
+
+        /// `who` names the assistant in the trash ("Changed by Claude").
+        pub(in super::super) fn edit(
+            app: &AppHandle,
+            id: &str,
+            body: &[u8],
+            who: &str,
+        ) -> (u16, Value) {
+            let Ok(id) = Uuid::parse_str(id.trim_matches('/')) else {
+                return missing();
+            };
+            let u: Update = match serde_json::from_slice(body) {
+                Ok(u) => u,
+                Err(e) => return (400, json!({ "error": e.to_string() })),
+            };
+            let state = app.state::<SharedState>();
+            let done = {
+                let mut g = lock(&state);
+                let device = g.device_id();
+                if !g.data.items.iter().any(|it| it.id == id && core::is_project(it)) {
+                    return missing();
+                }
+                let d = &g.data;
+                core::update(&d.items, id, &u, &d.courses, &Local, Utc::now(), &device).and_then(
+                    |o| {
+                        let counts = (o.added, o.changed, o.dropped);
+                        let any = !o.save.is_empty();
+                        let trash = o
+                            .before
+                            .into_iter()
+                            .map(|was| {
+                                let gone = o.save.iter().any(|it| it.id == was.id && it.deleted);
+                                let why = if gone { "Dropped by" } else { "Changed by" };
+                                (was, format!("{why} {who}"), gone)
+                            })
+                            .collect();
+                        for it in o.save {
+                            g.upsert(it);
+                        }
+                        g.trash_put(trash);
+                        let d = &g.data;
+                        core::read(&d.items, &d.courses, id, Local::now().fixed_offset())
+                            .map(|p| (p, any, counts))
+                    },
+                )
+            };
+            match done {
+                Ok((p, any, (added, edited, dropped))) => {
+                    if any {
+                        if let Err(e) = crate::commands::changed_by(app, &state, "assistant") {
+                            return (500, json!({ "error": e }));
+                        }
+                    }
+                    (
+                        200,
+                        json!({ "project": p, "changed": any, "added": added, "edited": edited, "dropped": dropped }),
+                    )
+                }
+                Err(e) => (400, json!({ "error": e })),
+            }
+        }
     }
 
     /// An assistant's tasks, assignments, classes and events: thin handlers over

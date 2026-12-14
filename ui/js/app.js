@@ -30,6 +30,7 @@
     { id: "events", k: "9", label: "Events", q: "is:open kind:event,ticket,office_hours", sort: "due", lens: "list" },
     { id: "links", k: "0", label: "Links", q: "", sort: "due", lens: "links" },
     { id: "all", k: "-", label: "Everything", short: "All", q: "is:open", sort: "due", lens: "list" },
+    { id: "projects", k: "", label: "Projects", q: "is:open is:step", sort: "due", lens: "projects" },
     { id: "done", k: "", label: "Done", q: "is:done", sort: "updated", lens: "list" },
   ];
   const viewById = (id) => VIEWS.find((v) => v.id === id) || VIEWS[0];
@@ -39,7 +40,9 @@
   const TAB_KEYS = "1234567890-", TAB_IDS = VIEWS.filter((v) => v.id !== "done").map((v) => v.id);
   function tabs() {
     const mine = (navMode() === "side" ? sideOrder(sideLayout()) : (CA.ui && CA.ui.tabs) || []).filter((id) => TAB_IDS.includes(id));
-    return [...new Set(mine.concat(TAB_IDS))].map((id, i) => Object.assign({}, viewById(id), { k: TAB_KEYS[i] || "" }));
+    // Projects came after the keys were dealt, so it takes none and the other views keep theirs
+    let i = 0;
+    return [...new Set(mine.concat(TAB_IDS))].map((id) => Object.assign({}, viewById(id), { k: id === "projects" ? "" : TAB_KEYS[i++] || "" }));
   }
 
   const KIND = { assignment: ["HW", "Assignment"], exam: ["EXAM", "Exam"], quiz: ["QUIZ", "Quiz"], lab: ["LAB", "Lab"], reading: ["READ", "Reading"],
@@ -171,6 +174,7 @@
     inbox: "....#....|....#....|..#.#.#..|...###...|#...#...#|#.......#|###...###|#.......#|#########",
     work: ".#####...|.#...##..|.#...###.|.#.....#.|.#.###.#.|.#.....#.|.#.###.#.|.#.....#.|.#######.",
     exams: "....#....|...#.#...|...#.#...|..#.#.#..|..#.#.#..|.#..#..#.|.#.....#.|#...#...#|#########",
+    projects: ".#.......|.#####...|.#######.|.#######.|.#####...|.#.......|.#.......|.#.......|###......",
     week: "..#...#..|#########|#########|#.......#|#.#.#.#.#|#.......#|#.#.#...#|#.......#|#########",
     classes: "....#....|..##.##..|##.....##|..##.##.#|..#.#.#.#|..#...#.#|..#...#..|..#####..|.........",
     events: "....#....|....#....|...###...|#########|.#######.|..#####..|..##.##..|.##...##.|.#.....#.",
@@ -254,7 +258,8 @@
   const LINE = {
     now: "M13 2 4 14h7l-1 8 9-12h-7l1-8z", today: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
     inbox: "M3 13h5l1.5 3h5L16 13h5M5 5h14l2 8v6H3v-6l2-8z", work: "M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7l-4-4zM14 3v4h4M9 12h6M9 16h6",
-    exams: "M9 4h6v3H9zM7 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-1M9 14l2 2 4-4", week: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+    exams: "M9 4h6v3H9zM7 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-1M9 14l2 2 4-4",
+    projects: "M6 21V4M6 4h12l-3 4.5 3 4.5H6", week: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
     classes: "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5zM4 19a2 2 0 0 1 2-2h13", events: "M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7L12 3z",
     links: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", all: "M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1",
     done: "M4 4h16v16H4zM8 12l3 3 5-6", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", plus: "M12 5v14M5 12h14",
@@ -366,7 +371,7 @@
     el.innerHTML = `<div class="mtop">${LOGO}
       <div class="crumb"><span class="v"><span class="dl">${DNL[d.getDay()]}</span><span class="ds">${DNM[d.getDay()]}</span>, ${MNM[d.getMonth()]} ${d.getDate()}</span><span class="ctx">${esc(CA.quarter.name)} · Week ${wk} of 10 · Finals in ${toFinals} days</span></div>
       <button class="search" data-act="palette" data-hint="k" title="Search and commands (${MOD}+K)">${ic("search")}<span class="ph-t">Search items, classes, links, commands</span><kbd>${MOD} K</kbd></button>
-      ${cloudKey()}${f}${TAURI && !MOBILE ? `<button class="btn islandkey" data-act="islandKey" title="Show or hide the island" aria-label="Island">${ic("now")}</button>` : ""}${notesKey("btn notekey" + (S.lens === "notes" ? " on" : ""), "bl")}<button class="btn" data-act="focusTop" data-hint="f" title="Focus on Do first (F)">${ic("focus")}<span class="bl">Focus</span><kbd>F</kbd></button>
+      ${behindKey()}${cloudKey()}${f}${TAURI && !MOBILE ? `<button class="btn islandkey" data-act="islandKey" title="Show or hide the island" aria-label="Island">${ic("now")}</button>` : ""}${notesKey("btn notekey" + (S.lens === "notes" ? " on" : ""), "bl")}<button class="btn" data-act="focusTop" data-hint="f" title="Focus on Do first (F)">${ic("focus")}<span class="bl">Focus</span><kbd>F</kbd></button>
       <button class="btn primary" data-act="quick" data-hint="q">${ic("plus")}Add<kbd>Q</kbd></button>
       <div class="display clock" title="Local time"><span class="d-num num" data-clock>${clockStr()}</span></div>${FRAME === "own" ? winKeys() : ""}</div>`;
   }
@@ -447,7 +452,7 @@
   // Classes and Notes views are their first rows. The others are groups of views to rename, refill, delete or add to.
   // Notes come before Classes, whose folders would push them out of sight.
   const SIDE_DEF = [
-    { id: "plan", label: "Plan", views: ["now", "today", "week", "inbox"] },
+    { id: "plan", label: "Plan", views: ["now", "today", "week", "inbox", "projects"] },
     { id: "work", label: "Coursework", views: ["work", "exams"] },
     { id: "notes", label: "Notes" },
     { id: "classes", label: "Classes" },
@@ -551,7 +556,8 @@
     const view = (id) => {
       const v = viewById(id), own = id in SIDE_BUILT;
       return { id: "v:" + v.id, label: own ? "All " + v.label.toLowerCase() : v.label, icon: v.id, view: v.id, k: keys.get(v.id) || "", off: Lay.off.includes(v.id), drag: own ? "" : "view",
-        to: { view: v.id, q: v.q, lens: v.lens, sort: v.sort }, n: ["now", "today", "inbox", "work", "exams"].includes(v.id) ? all(v.q).length : null };
+        to: { view: v.id, q: v.q, lens: v.lens, sort: v.sort }, late: v.id === "projects",
+        n: v.id === "projects" ? E.plans.behind(S.items, S.now).length || null : ["now", "today", "inbox", "work", "exams"].includes(v.id) ? all(v.q).length : null };
     };
     const notes = all("is:open kind:note").sort(byNote);
     // Pocket Quiz's quizzes (quizFiles): files that open in that app, by class, then by their top folder
@@ -573,7 +579,7 @@
         { id: id + ":notes", label: "Notes", icon: "notes", to: NL(q("is:open kind:note")), n: mine.length || null, kids: files(id + ":notes", mine.map(note), NL(q("is:open kind:note"))) },
       ].concat(quizBy.has(c) ? [{ id: id + ":quiz", label: "Practice", icon: "quiz", n: quizBy.get(c).length, kids: quizBy.get(c).map(quiz) }] : []) };
     });
-    const own = all("is:open course:none").filter((it) => !isNote(it)).sort(byDue);
+    const own = all("is:open course:none").filter((it) => !isNote(it) && !E.plans.isProject(it)).sort(byDue);
     classes.push({ id: "c:none", label: "Personal", icon: "folder", to: L("is:open course:none"), n: own.length || null, kids: files("c:none", own.map(item), L("is:open course:none")) });
     const folders = S.courses.filter((c) => notes.some((it) => it.course === c.id)).map((c) => {
       const mine = notes.filter((it) => it.course === c.id), to = NL("is:open kind:note course:" + c.tag.toLowerCase());
@@ -619,7 +625,7 @@
     const node = (n, lvl) => {
       const kids = under(n, lvl), has = kids.length > 0, open = (has && (ed || sideOpenQ(n))) || (ed && n.views), gid = open ? "sdg" + ++gi : "";
       const aria = `role="treeitem" aria-level="${lvl}"${has || (ed && n.views) ? ` aria-expanded="${open}"` : ""}${gid ? ` aria-owns="${gid}"` : ""} tabindex="-1" data-node="${esc(n.id)}"`;
-      const on = !ed && n === loc.cur, tail = n.due != null ? `<span class="sd-d${!n.done && n.due < S.now ? " late" : ""}">${esc(dueShort(n.due))}</span>` : n.score ? `<span class="sd-d">${esc(n.score)}</span>` : n.n ? `<span class="sd-n">${n.n}</span>` : "";
+      const on = !ed && n === loc.cur, tail = n.due != null ? `<span class="sd-d${!n.done && n.due < S.now ? " late" : ""}">${esc(dueShort(n.due))}</span>` : n.score ? `<span class="sd-d">${esc(n.score)}</span>` : n.n ? `<span class="sd-n${n.late ? " late" : ""}"${n.late ? ` title="${n.n} behind"` : ""}>${n.n}</span>` : "";
       let r;
       if (n.sec && ed) r = `<div class="sd-row sd-sec ed" ${aria}>${hd}<input class="sd-name" value="${esc(n.label)}" maxlength="40" spellcheck="false" autocomplete="off" tabindex="-1" aria-label="Section name" data-sec="${esc(n.sec)}">`
         + eye(`data-sec="${esc(n.sec)}"`, n.off, "this section")
@@ -1059,6 +1065,9 @@
       : isNote(it) ? `<span class="chk sched" title="Note">${ic("notes")}</span>`
       : `<button class="chk" data-act="toggle" data-id="${it.id}" title="${it.status === "done" ? "Mark as not done" : "Mark done (X)"}" aria-label="Toggle done">${ic("check")}</button>`;
     const meta = [c ? clink(c, `<span class="cdot" style="${kc(c)}"></span>${esc(c.code)}`) : it.tags[0] ? "#" + esc(it.tags[0]) : "Personal", iLabel(it)];
+    // a project's step says which project, except on the project's own page
+    const pr = it.plan && it.plan.role !== "project" && find(it.plan.id);
+    if (pr) { meta[1] = it.plan.role === "checkpoint" ? "Checkpoint" : "Step"; if (S.lens !== "projects") meta.push(`<span class="m-proj">${ic("projects")}${esc(pr.title)}</span>`); else if (!c && !it.tags[0]) meta.shift(); }
     if (it.est && !sched) meta.push("~" + E.fmtDur(it.est * MIN));
     if (isNote(it)) { const ck = NT().checklist(it.notes); if (ck.total) meta.push(ck.done + "/" + ck.total + " done"); }
     if (sched && it.location) meta.push(`<span class="m-loc">${ic("pin")}${esc(placeShort(place(it.location)))}</span>`);
@@ -1081,7 +1090,9 @@
   function listItems(cal) {
     const open = cal && /(^|\s)is:open(?=\s|$)/.test(S.q);
     const terms = E.parseFilter(open ? S.q.replace(/(^|\s)is:open(?=\s|$)/g, "$1") : S.q);
-    const list = S.items.filter((it) => E.matchItem(it, terms, ctx()) && (!open || (it.status !== "done" && it.status !== "dropped")));
+    // a project's own item is its page in Projects, not a row (is:project asks for them)
+    const roots = /(^|\s)is:project(?=\s|$)/.test(S.q);
+    const list = S.items.filter((it) => E.matchItem(it, terms, ctx()) && (!open || (it.status !== "done" && it.status !== "dropped")) && (roots || !E.plans.isProject(it)));
     if (S.sort === "score") {
       const sc = new Map(list.map((it) => [it.id, E.score(it, S.now)]));
       return list.sort((a, b) => ((sc.get(b.id) || { total: -1 }).total - (sc.get(a.id) || { total: -1 }).total) || cmpDue(a, b));
@@ -1405,11 +1416,63 @@
     h += `</div><div class="sect">From your open items</div><div class="lgrid">${withLinks.map((it) => { const c = courseOf(it); return `<div class="lgroup" style="${kc(c)}"><h4>${c ? clink(c, esc(c.tag)) + " · " : ""}${esc(it.title)}</h4><div class="row2">${it.links.map(btn).join("")}</div></div>`; }).join("")}</div>`;
     return { h, n: GLOBAL_LINKS.length };
   }
+  // Projects: each project in progress with its checkpoints and steps (core plans.rs, engine.js E.plans). The rows are
+  // the list's own, so checking off, selecting, snoozing and the keys work as anywhere. A missed step keeps its day
+  // and shows red until it's done or moved; the head counts them.
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const dayName = (t) => { const d = new Date(t); return `${DNM[d.getDay()]} ${MNM[d.getMonth()]} ${d.getDate()}`; };
+  function projectsLens() {
+    const P = E.plans, c0 = ctx(), now = S.now;
+    const all = S.items.filter((it) => P.isProject(it) && E.matchItem(it, [], c0)).map((root) => ({ root, st: P.stats(root, S.items, now) }));
+    const shown = all.filter((p) => S.projAll || !p.st.archived).sort((a, b) => a.st.archived - b.st.archived || (a.st.start == null) - (b.st.start == null) || (a.st.start || 0) - (b.st.start || 0));
+    const old = all.filter((p) => p.st.archived).length, ids = [];
+    let h = "", i = 0, behind = 0, today = 0;
+    for (const { root, st } of shown) {
+      behind += st.behind; today += st.today;
+      const pct = st.total ? Math.round((st.done / st.total) * 100) : 0, c = courseOf(root);
+      const state = st.archived ? ["", "Archived"] : st.total && st.done === st.total ? ["ok", "All done"] : st.behind ? ["bad", plural(st.behind, "step") + " behind"] : ["ok", "On track"];
+      const span = st.start != null ? (E.startOfDay(st.start) === E.startOfDay(st.end) ? dayName(st.start) : `${dayName(st.start)} to ${dayName(st.end)}`) : "";
+      const facts = [`${st.done} of ${st.total} done`, st.today ? `${st.today} due today` : "", span, st.next ? `Next checkpoint: ${esc(st.next.title)}${st.next.due != null ? ", " + dayName(st.next.due) : ""}` : ""].filter(Boolean);
+      h += `<div class="proj${st.archived ? " old" : ""}" data-k="p:${root.id}" style="--i:${i++};${kc(c)}"><div class="proj-h"><span class="proj-t">${esc(root.title)}</span><span class="proj-st ${state[0]}">${state[1]}</span><span class="sp"></span>${root.links.map((l) => `<button class="btn sm" data-act="open" data-url="${esc(l[1])}">${esc(l[0])}${ic("ext")}</button>`).join("")}<button class="btn ghost sm" data-act="projArchive" data-id="${root.id}">${st.archived ? "Bring back" : "Archive"}</button></div>
+        <div class="proj-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${pct}% done"><i style="width:${pct}%"></i></div>
+        <div class="proj-f">${facts.map((f) => `<span>${f}</span>`).join("")}</div>${root.notes ? `<p class="proj-n">${esc(root.notes)}</p>` : ""}</div>`;
+      const cps = st.parts.filter((it) => it.plan.role === "checkpoint"), steps = st.parts.filter((it) => it.plan.role === "step");
+      const under = (id) => steps.filter((s) => (s.plan.checkpoint && cps.some((x) => x.id === s.plan.checkpoint) ? s.plan.checkpoint : null) === id);
+      const group = (label, rows, late) => {
+        if (!rows.length) return;
+        const done = rows.filter((it) => it.status === "done").length;
+        h += `<div class="grp${late ? " late" : ""}" data-k="g:${root.id}:${i}" style="--i:${i++}">${label}<span>${done}/${rows.length}</span></div>`;
+        for (const it of rows) { ids.push(it.id); h += mRowHTML(it, i++); }
+      };
+      for (const cp of cps) group(`${esc(cp.title)}${cp.due != null ? " · " + dayName(cp.due) : ""}`, under(cp.id).concat(cp), P.live(cp) && cp.due != null && cp.due < now && !st.archived);
+      group(cps.length ? "No checkpoint" : "Steps", under(null), false);
+    }
+    S.listIds = ids;
+    if (old) h += `<div class="hidden-note" data-k="old">${plural(old, "archived project")} · <button class="chip" data-act="projAll">${S.projAll ? "hide" : "show"}</button></div>`;
+    if (!shown.length) h = `<div class="m-empty">${ic("projects", "big")}<b>No projects yet.</b><span>A project is a long plan cut into small steps, one day at a time. Ask Claude to make one, like “make me a project for my winter break plan”, and it shows up here.</span></div>` + h;
+    const cnt = !shown.length ? "" : behind ? `<span class="proj-st bad">${plural(behind, "step")} behind</span>` : `${plural(today, "step")} today<span class="cnt-x"> · on track</span>`;
+    return { h, n: ids.length, cnt };
+  }
+  // Archiving a project drops the steps still open, so they leave every list; what was done stays as its record.
+  function projArchive(id) {
+    const root = find(id); if (!root) return;
+    const back = root.status === "done" || root.status === "dropped";
+    const pairs = [edit(root, { status: back ? "todo" : "done" })];
+    if (!back) E.plans.parts(S.items, id).filter(E.plans.live).forEach((it) => pairs.push(edit(it, { status: "dropped" })));
+    remember({ label: back ? "bringing a project back" : "archiving a project", pairs, id });
+    toast(back ? `Brought back · ${esc(root.title)}` : `Archived · ${esc(root.title)} · its open steps are dropped`, { undo: true });
+    CA.sound.click(); renderAll();
+  }
+  // the top bar's key for how far behind your projects are (nothing when you aren't)
+  function behindKey() {
+    const n = E.plans.behind(S.items, S.now).filter((it) => E.matchItem(it, [], ctx())).length;
+    return n ? `<button class="btn behindkey${S.lens === "projects" ? " on" : ""}" data-act="go" data-v="projects" title="${plural(n, "project step")} behind. Open Projects">${ic("projects")}<span class="bl">${n} behind</span></button>` : "";
+  }
   function renderList() {
     const el = $("#list"), v = viewById(S.view);
-    const out = ({ list: listLens, week: weekLens, courses: coursesLens, links: linksLens, notes: notesLens }[S.lens] || listLens)();
+    const out = ({ list: listLens, week: weekLens, courses: coursesLens, links: linksLens, notes: notesLens, projects: projectsLens }[S.lens] || listLens)();
     const showBar = S.lens === "list" || S.lens === "week" || S.lens === "notes", by = { score: "ranked by do-first score", due: "by due date", updated: "recently changed" }[S.sort];
-    el.innerHTML = `<div class="panel" data-win="list"><div class="ph"><span class="pt" data-n="list:t" data-fx="print">${ic(v.id)}${esc(viewTitle())}</span><span class="sp"></span><span class="cnt" data-n="list:n">${S.lens === "list" ? `${out.n} items<span class="cnt-x"> · ${by}</span>` : S.lens === "notes" ? `${out.n} notes<span class="cnt-x"> · pinned, then recently edited</span>` : ""}</span></div>
+    el.innerHTML = `<div class="panel" data-win="list"><div class="ph"><span class="pt" data-n="list:t" data-fx="print">${ic(v.id)}${esc(viewTitle())}</span><span class="sp"></span><span class="cnt" data-n="list:n">${S.lens === "list" ? `${out.n} items<span class="cnt-x"> · ${by}</span>` : S.lens === "notes" ? `${out.n} notes<span class="cnt-x"> · pinned, then recently edited</span>` : S.lens === "projects" ? out.cnt : ""}</span></div>
       ${showBar ? mFbar() : ""}${out.top ? `<div class="cal-top">${out.top}</div>` : ""}<div class="pb rows ${S.animRows ? "anim" : ""}">${out.h}</div></div>`;
   }
 
@@ -3557,6 +3620,7 @@
   /* ─────────── events ─────────── */
   const ACTIONS = {
     go: (el) => go(el.dataset.v), q: (el) => { S.view = "all"; setQ(el.dataset.q); }, sel: (el) => select(el.dataset.id),
+    projArchive: (el) => projArchive(el.dataset.id), projAll: () => { S.projAll = !S.projAll; renderAll(); },
     toggle: (el) => toggleDone(el.dataset.id, el), done: (el) => { if (S.overlay === "focusdone") closeOv(); toggleDone(el.dataset.id, el); },
     focus: (el) => startFocus(el.dataset.id, +el.dataset.min || 25), snooze: (el) => openSnooze(el.dataset.id), skip: () => skip(), back: () => skip(-1),
     del: (el) => del(el.dataset.id), quick: () => openQuick(), palette: () => openPalette(), help: () => openHelp(), lab: openLab,

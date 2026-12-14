@@ -431,7 +431,7 @@
      is kept with valid: false and ignored (matches everything), as filter.rs does; the filter bar marks its chip. */
   const KEYS = { kind: "kind", course: "course", status: "status", src: "src", source: "src", tag: "tag", pri: "pri", priority: "pri", is: "is", due: "due" };
   const STATUSES = ["inbox", "todo", "doing", "done", "dropped"];
-  const IS_FLAGS = ["open", "done", "actionable", "scheduled", "overdue", "snoozed", "excluded"];
+  const IS_FLAGS = ["open", "done", "actionable", "scheduled", "overdue", "snoozed", "excluded", "step", "project"];
   const okPri = (v) => /^[0-3]$/.test(v);
   const okDue = (v) => v === "overdue" || v === "none" || ["today", "tomorrow", "tmr", "week"].includes(v) || WD[v] != null || /^\d{1,4}d$/.test(v);
   function parseFilter(q) {
@@ -480,7 +480,7 @@
       case "pri": { const n = +t.vals[0]; return t.op === "<" ? it.pri < n : t.op === "<=" ? it.pri <= n : t.op === ">" ? it.pri > n : t.op === ":" ? t.vals.some((v) => it.pri === +v) : it.pri >= n; }
       case "is": return any((v) => v === "open" ? isOpen(it, now) : v === "done" ? it.status === "done" : v === "actionable" ? ACTIONABLE(it.kind)
         : v === "overdue" ? isOverdue(it, now) : v === "snoozed" ? !!(it.snoozed && it.snoozed > now)
-        : v === "excluded" ? !!course && course.included === false : v === "scheduled" ? SCHEDULED(it.kind) : false);
+        : v === "excluded" ? !!course && course.included === false : v === "scheduled" ? SCHEDULED(it.kind) : v === "step" ? !!it.plan && it.plan.role !== "project" : v === "project" ? !!it.plan && it.plan.role === "project" : false);
       case "due": return any((v) => {
         if (v === "none") return it.due == null;
         if (v === "overdue") return isOverdue(it, now);
@@ -550,6 +550,25 @@
     return i === q.length ? sc : 0;
   }
 
-  CA.E = { MIN, HR, DAY, parseQuick, fromPicture, linkIn, linksIn, linkLabel, fitFree, freeSlot, busyBlocks, parseFilter, matchItem, score, rank, scoreCells, isOpen, isOverdue, isSection, ACTIONABLE, SCHEDULED, findCourse,
+  /* Projects (plans.rs): a project, its checkpoints and its steps are items tied by `plan` { id, role, checkpoint }.
+     parts: a project's live checkpoints and steps in day order. stats: the counts a project shows. behind: every open
+     step or checkpoint of a project in progress whose day has passed. */
+  const plans = (() => {
+    const live = (it) => !it.deleted && it.status !== "done" && it.status !== "dropped";
+    const isProject = (it) => !it.deleted && !!it.plan && it.plan.role === "project";
+    const parts = (items, id) => items.filter((it) => !it.deleted && it.status !== "dropped" && it.plan && it.plan.id === id && it.plan.role !== "project")
+      .sort((a, b) => (a.due == null) - (b.due == null) || (a.due || 0) - (b.due || 0) || (a.created || 0) - (b.created || 0) || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
+    function stats(root, items, now) {
+      const ps = parts(items, root.id), archived = !live(root), open = archived ? [] : ps.filter(live), t0 = startOfDay(now), dues = ps.filter((it) => it.due != null).map((it) => it.due);
+      return { parts: ps, archived, done: ps.filter((it) => it.status === "done").length, total: ps.length, behind: open.filter((it) => it.due != null && it.due < now).length,
+        today: open.filter((it) => it.due != null && it.due >= Math.max(now, t0) && it.due < addDays(t0, 1)).length,
+        start: dues.length ? Math.min(...dues) : null, end: dues.length ? Math.max(...dues) : null, next: ps.find((it) => it.plan.role === "checkpoint" && live(it)) || null };
+    }
+    const behind = (items, now) => { const on = new Set(items.filter((it) => isProject(it) && live(it)).map((it) => it.id));
+      return items.filter((it) => it.plan && it.plan.role !== "project" && on.has(it.plan.id) && live(it) && it.due != null && it.due < now); };
+    return { isProject, parts, stats, behind, live };
+  })();
+
+  CA.E = { plans, MIN, HR, DAY, parseQuick, fromPicture, linkIn, linksIn, linkLabel, fitFree, freeSlot, busyBlocks, parseFilter, matchItem, score, rank, scoreCells, isOpen, isOverdue, isSection, ACTIONABLE, SCHEDULED, findCourse,
     fmtDur, fmtClock, fmtTime, fmtTime24, fmtDay, fmtDue, fmtRel, bucket, BUCKETS, fuzzy, startOfDay, endOfDay, addDays, DN, MN };
 })();

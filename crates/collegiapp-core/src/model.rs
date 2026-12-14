@@ -228,6 +228,33 @@ pub fn link_label(url: &str) -> String {
     name.to_string()
 }
 
+/// What an item is in a project (`plans.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanRole {
+    /// The project itself: its title, description and links. Kind `info`, so nothing ranks it.
+    Project,
+    /// A dated milestone you check off when it's true.
+    Checkpoint,
+    /// One small dated task.
+    #[default]
+    Step,
+}
+
+/// An item's place in a project: a long-term plan made of dated steps under checkpoints. The
+/// project, its checkpoints and its steps are all items, so each syncs, undoes and trashes on
+/// its own; this record ties them together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanRef {
+    /// The project's item id (its own id on the project item).
+    pub id: Uuid,
+    #[serde(default)]
+    pub role: PlanRole,
+    /// The checkpoint a step works toward, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<Uuid>,
+}
+
 /// Where an item came from. `adapter` is open-ended: "manual", "canvas", "gcal", "ics",
 /// "shoreline", "gradescope", ...
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,6 +423,9 @@ pub struct Item {
     pub source: Source,
     #[serde(default)]
     pub snoozed_until: Option<DateTime<Utc>>,
+    /// The project this belongs to, when it is one or part of one ([`PlanRef`], `plans.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PlanRef>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// Device id that made the last change (sync tie-break).
@@ -428,6 +458,7 @@ impl Item {
             interrupt: InterruptLevel::None,
             source: Source::manual(),
             snoozed_until: None,
+            plan: None,
             created_at: now,
             updated_at: now,
             updated_by: device.to_string(),

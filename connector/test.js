@@ -129,8 +129,8 @@ function call(method, path, { body, headers = {} } = {}) {
   r = await call("POST", "/mcp", { headers: auth, body: { jsonrpc: "2.0", method: "notifications/initialized" } });
   assert.strictEqual(r.status, 202);
   const names = (await rpc("tools/list")).tools.map((t) => t.name);
-  assert.deepStrictEqual(names.sort(), ["add_item", "add_tasks", "append_to_note", "create_note", "list_classes", "read_item", "read_note",
-    "search_items", "search_notes", "update_item", "update_note"]);
+  assert.deepStrictEqual(names.sort(), ["add_item", "add_tasks", "append_to_note", "create_note", "create_project", "list_classes", "list_projects", "read_item", "read_note",
+    "read_project", "search_items", "search_notes", "update_item", "update_note", "update_project"]);
 
   // notes
   let t = await tool("search_notes", { query: "heaps" });
@@ -152,10 +152,10 @@ function call(method, path, { body, headers = {} } = {}) {
   // items
   t = await tool("search_items", { query: "course:130a" });
   assert.ok(t.includes("PA3") && t.includes("from canvas"), t);
-  t = await tool("add_item", { title: "Dentist", due: "2026-12-01T15:00", end: "2026-12-01T16:00", location: "Goleta" });
+  t = await tool("add_item", { title: "Dentist", due: "2027-12-01T15:00", end: "2027-12-01T16:00", location: "Goleta" });
   const dentist = [...docs.values()].map((f) => JSON.parse(f.j.stringValue)).find((x) => x.title === "Dentist");
   assert.strictEqual(dentist.kind, "event");
-  assert.strictEqual(dentist.due, "2026-12-01T23:00:00.000Z", "read in the user's time zone");
+  assert.strictEqual(dentist.due, "2027-12-01T23:00:00.000Z", "read in the user's time zone");
   t = await tool("search_items", { query: "kind:event" });
   assert.ok(t.includes("Dentist"), t);
   await tool("update_item", { id: hw.id, status: "done" });
@@ -176,6 +176,48 @@ function call(method, path, { body, headers = {} } = {}) {
   const pa4 = [...docs.values()].map((f) => JSON.parse(f.j.stringValue)).find((x) => x.title === "pa4");
   assert.ok(pa4 && pa4.course_id === course.id && pa4.priority === 2 && pa4.est_minutes === 240 && pa4.kind === "assignment" && pa4.status === "todo", JSON.stringify(pa4));
   assert.strictEqual(new Date(pa4.due).getDay(), 5);
+
+  // projects: steps under checkpoints, as items tied to the project
+  const all = () => [...docs.values()].filter((f) => f.j).map((f) => JSON.parse(f.j.stringValue)).filter((x) => x.id);
+  const ymd = (n) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  t = await tool("list_projects", {});
+  assert.ok(t.includes("No projects"), t);
+  t = await tool("create_project", { title: "Winter break plan", notes: "Python and Linux for RTX", links: ["https://claude.ai/artifact/x"], checkpoints: [
+    { title: "First commit on GitHub", due: ymd(1), steps: [{ title: "Setup part 1", due: ymd(-1) }, { title: "Terminal basics", due: ymd(0), notes: "ls, cd, and pwd" }, { title: "Setup part 2", due: ymd(1) }] },
+    { title: "Parser makes JSON", due: ymd(5), steps: [{ title: "Python 1", due: ymd(2) }, { title: "Python 2", due: ymd(3) }] } ] });
+  assert.ok(t.includes("0/7 done") && t.includes("1 behind") && t.includes("1 due today") && t.includes('Checkpoint [ ] "First commit on GitHub"'), t);
+  const proj = all().find((x) => x.title === "Winter break plan"), byTitle = (s) => all().find((x) => x.title === s);
+  assert.deepStrictEqual([proj.kind, proj.plan], ["info", { id: proj.id, role: "project" }]);
+  const s1 = byTitle("Setup part 1"), cp1 = byTitle("First commit on GitHub"), cp2 = byTitle("Parser makes JSON");
+  assert.deepStrictEqual(s1.plan, { id: proj.id, role: "step", checkpoint: cp1.id });
+  assert.strictEqual(new Date(s1.due).getHours() * 60 + new Date(s1.due).getMinutes(), 23 * 60 + 59, "a day is the end of that day");
+  t = await tool("search_items", { query: "is:overdue setup" });
+  assert.ok(t.includes("Setup part 1"), "a missed step is an overdue item on the list");
+  await tool("update_item", { id: s1.id, status: "done" });
+  const tb = byTitle("Terminal basics"), p1 = byTitle("Python 1"), before = commits;
+  t = await tool("update_project", { id: proj.id, ops: [{ op: "shift", days: 2 }, { op: "edit", id: p1.id, title: "Python 1a" },
+    { op: "add_step", title: "Python 1b", due: ymd(5), checkpoint: cp2.id }, { op: "drop", id: byTitle("Python 2").id }] });
+  assert.ok(t.includes("1 added") && t.includes("1 dropped") && t.includes("1/7 done") && t.includes('[x] "Setup part 1"'), t);
+  assert.strictEqual(commits, before + 1, "one write for the whole change");
+  assert.deepStrictEqual([byTitle("Setup part 1").status, byTitle("Setup part 1").due, byTitle("Setup part 1").updated_at], ["done", s1.due, byTitle("Setup part 1").updated_at], "a finished step doesn't move");
+  assert.strictEqual(Date.parse(byTitle("Terminal basics").due) - Date.parse(tb.due), 2 * 864e5);
+  assert.strictEqual(byTitle("Python 2").deleted, true);
+  t = await tool("read_project", { id: proj.id });
+  assert.ok(t.indexOf("Python 1a") < t.indexOf("Python 1b") && !t.includes("Python 2\""), t);
+  t = await tool("update_project", { id: proj.id, ops: [{ op: "adopt", id: pa4.id, checkpoint: cp2.id }] });
+  assert.ok(t.includes("1 changed") && t.includes('"pa4"'), t);
+  assert.deepStrictEqual([byTitle("pa4").plan, byTitle("pa4").priority], [{ id: proj.id, role: "step", checkpoint: cp2.id }, 2]);
+  await tool("update_project", { id: proj.id, ops: [{ op: "adopt", id: pa4.id }] }, true);
+  await tool("update_project", { id: proj.id, ops: [{ op: "shift", days: 1 }, { op: "explode" }] }, true);
+  assert.strictEqual(commits, before + 2, "a bad operation changes nothing");
+  t = await tool("update_project", { id: proj.id });
+  assert.ok(t.includes("nothing changed"), t);
+  await tool("update_project", { id: proj.id, archived: true });
+  assert.strictEqual(byTitle("Python 1a").status, "dropped");
+  t = await tool("list_projects", {});
+  assert.ok(t.includes("No projects"), t);
+  t = await tool("list_projects", { include_archived: true });
+  assert.ok(t.includes("archived") && !t.includes("behind"), t);
 
   // a bad token, and a Firebase session that ended
   r = await call("POST", "/mcp", { headers: { authorization: "Bearer nope" }, body: { jsonrpc: "2.0", id: 1, method: "ping" } });

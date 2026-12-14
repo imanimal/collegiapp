@@ -41,6 +41,10 @@ pub fn merge(local: &Item, remote: &Item) -> Item {
         (local.clone(), remote)
     };
     reader_word(&mut won, lost);
+    // an older build drops an item's place in its project when it saves the item
+    if won.plan.is_none() {
+        won.plan.clone_from(&lost.plan);
+    }
     won
 }
 
