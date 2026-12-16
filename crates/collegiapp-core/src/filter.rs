@@ -44,7 +44,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 use crate::ics::SECTION_TAG;
-use crate::model::{normalize_token, Course, Item, ItemKind, Sort, Status};
+use crate::model::{normalize_token, Course, Item, ItemKind, PlanRole, Sort, Status};
 use crate::quickadd::{next_weekday, weekday_from};
 use crate::score::{score, sort_ranked, RankedItem};
 
@@ -92,6 +92,10 @@ enum IsFlag {
     Overdue,
     Snoozed,
     Excluded,
+    /// A step or checkpoint of a project (`plans.rs`).
+    Step,
+    /// A project's own item.
+    Project,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -247,6 +251,8 @@ fn parse_is(v: &str) -> Option<IsFlag> {
         "overdue" => IsFlag::Overdue,
         "snoozed" => IsFlag::Snoozed,
         "excluded" => IsFlag::Excluded,
+        "step" => IsFlag::Step,
+        "project" => IsFlag::Project,
         _ => return None,
     })
 }
@@ -467,6 +473,8 @@ fn term_matches(term: &Term, item: &Item, course: Option<&Course>, ctx: &Ctx) ->
             IsFlag::Overdue => item.is_overdue(now),
             IsFlag::Snoozed => item.is_snoozed(now),
             IsFlag::Excluded => course.is_some_and(|c| !c.included),
+            IsFlag::Step => item.plan.as_ref().is_some_and(|p| p.role != PlanRole::Project),
+            IsFlag::Project => item.plan.as_ref().is_some_and(|p| p.role == PlanRole::Project),
         }),
         Term::Due(op, vals) => vals.iter().any(|v| due_matches(*op, *v, item, ctx)),
         Term::Text(t) => {

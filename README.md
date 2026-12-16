@@ -6,6 +6,8 @@ Pulls in your classes from Google Calendar and your work from Canvas, Gradescope
 
 It also works with AI. Connect Claude and you can say "add my CS midterm on Friday" or "write up today's lecture notes", and it lands in the app.
 
+For long plans there are projects: small steps for each day, checkpoints along the way, and a count of what you are behind on. Claude can write one for you and change it as you go ([docs/PROJECTS.md](docs/PROJECTS.md)).
+
 Runs on Windows and macOS. Your list stays on your computer and syncs between devices when you sign in.
 
 ## Install

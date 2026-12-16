@@ -554,6 +554,25 @@ html[data-motion="0"] .ldot { animation: none; box-shadow: 0 0 0 .2em color-mix(
 .grp { display: flex; align-items: center; gap: .6em; padding: .9em .6em .3em; font-size: .8em; font-weight: 600; color: var(--text-3); }
 .grp span { font-family: var(--font-mono); font-weight: 400; }
 .grp::after { content: ""; flex: 1; border-bottom: 1px solid var(--line); }
+.grp.late { color: var(--bad); }
+/* projects: a project's head over its checkpoints and steps (app.js projectsLens) */
+.proj { margin: 1.1em .2em .2em; padding: .8em .9em; border: 1px solid var(--line); border-left: 4px solid var(--kc, var(--accent)); border-radius: 10px; background: var(--surface); }
+.proj:first-child { margin-top: .3em; }
+.proj.old { opacity: .7; }
+.proj-h { display: flex; align-items: center; flex-wrap: wrap; gap: .5em; }
+.proj-h .sp { flex: 1; }
+.proj-t { font-size: 1.12em; font-weight: 700; color: var(--text); }
+.proj-st { font-size: .8em; font-weight: 700; padding: .18em .5em; border-radius: 5px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.proj-st.bad { background: var(--bad); color: #fff; }
+.proj-st.ok { color: var(--ok); }
+.proj-bar { height: .5em; margin: .7em 0 .5em; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.proj-bar i { display: block; height: 100%; border-radius: 99px; background: var(--ok); transition: width calc(.4s * var(--m)) ease; }
+.proj-f { display: flex; flex-wrap: wrap; gap: .2em .9em; font-size: .82em; color: var(--text-2); }
+.proj-n { margin: .55em 0 0; font-size: .88em; color: var(--text-2); white-space: pre-line; }
+.m-proj { display: inline-flex; align-items: center; gap: .3em; }
+.m-proj .i { width: 9px; height: 9px; }
+.sd-n.late { background: var(--bad); color: #fff; }
+.behindkey { color: var(--bad); font-weight: 700; }
 .row {
   position: relative; display: grid; align-items: center; grid-template-columns: 1.6em minmax(0, 1fr) 1.6em auto; column-gap: .75em;
   padding: calc(var(--rowpad) + .24em) .6em; border-radius: 9px; cursor: pointer; touch-action: pan-y;

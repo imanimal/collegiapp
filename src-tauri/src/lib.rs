@@ -63,7 +63,7 @@ use tauri::WindowEvent;
 
 use crate::feeds::FeedCache;
 use crate::focus::FocusManager;
-use crate::presence::{AlertLog, PresenceHold};
+use crate::presence::{AlertLog, PresenceHold, RemindLog};
 use crate::store::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -194,6 +194,7 @@ pub fn run() {
             app.manage(FocusManager::default());
             app.manage(PresenceHold::default());
             app.manage(AlertLog::default());
+            app.manage(RemindLog::default());
             app.manage(FeedCache::default());
             app.manage(start::StartCatalog::default());
 

@@ -14,6 +14,7 @@ pub mod ics;
 pub mod items;
 pub mod model;
 pub mod notes;
+pub mod plans;
 pub mod pocketcanvas;
 pub mod presence;
 pub mod quickadd;
@@ -25,7 +26,7 @@ pub use filter::{run_query, Ctx, Filter, FilterTerm};
 pub use model::{
     default_views, merge_imported, note_readers_word, remove_course, stable_id, Course,
     ImportCounts, InterruptLevel,
-    Item, ItemKind, Lens, Link, Said, Sort, Source, Status, View,
+    Item, ItemKind, Lens, Link, PlanRef, PlanRole, Said, Sort, Source, Status, View,
 };
 pub use presence::{alerts_due, next_up, Presence};
 pub use quickadd::{Draft, Token, TokenKind};
