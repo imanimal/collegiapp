@@ -164,6 +164,14 @@ function call(method, path, { body, headers = {} } = {}) {
   assert.deepStrictEqual(saved.source.said, { title: "PA3" }, "fields the connector doesn't know survive");
   t = await tool("update_item", { id: hw.id, status: "done" });
   assert.ok(t.includes("nothing changed"), t);
+  // links: attached once, shown back, taken off, and only web addresses
+  t = await tool("update_item", { id: hw.id, add_links: ["https://example.com/pa3", "https://example.com/pa3"] });
+  assert.ok(t.includes("links: https://example.com/pa3"), t);
+  saved = JSON.parse(docs.get(`${ROOT}/users/${UID}/items/${hw.id}`).j.stringValue);
+  assert.strictEqual(saved.links.filter((l) => l.url === "https://example.com/pa3").length, 1);
+  t = await tool("update_item", { id: hw.id, remove_links: ["https://example.com/pa3"] });
+  assert.ok(!t.includes("example.com/pa3"), t);
+  await tool("update_item", { id: hw.id, add_links: ["the pa3 page"] }, true);
   await tool("update_item", { id: dentist.id, delete: true });
   assert.strictEqual(JSON.parse(docs.get(`${ROOT}/users/${UID}/items/${dentist.id}`).j.stringValue).deleted, true);
   await tool("read_item", { id: dentist.id }, true);

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::filter::{run_query, Ctx};
-use crate::model::{Course, Item, ItemKind, Sort, Status};
+use crate::model::{Course, Item, ItemKind, Link, Sort, Status};
 use crate::notes::class_id;
 
 /// How long the notes of a row are, in characters, in a list.
@@ -52,6 +52,8 @@ pub struct NewItem {
     pub location: Option<String>,
     pub notes: Option<String>,
     pub tags: Vec<String>,
+    /// Web addresses to attach (the lesson, the assignment page, a video).
+    pub links: Vec<String>,
     pub priority: Option<u8>,
     pub est_minutes: Option<u32>,
 }
@@ -74,6 +76,10 @@ pub struct Change {
     pub append_notes: Option<String>,
     pub add_tags: Vec<String>,
     pub remove_tags: Vec<String>,
+    /// Web addresses to attach; one it already has is left alone.
+    pub add_links: Vec<String>,
+    /// Web addresses to take off.
+    pub remove_links: Vec<String>,
     pub priority: Option<u8>,
     /// 0 clears it.
     pub est_minutes: Option<u32>,
@@ -132,6 +138,19 @@ fn add_tags(tags: &mut Vec<String>, more: &[String]) {
             tags.push(t);
         }
     }
+}
+
+/// Attach `urls` that are web addresses and not already there.
+fn add_links(links: &mut Vec<Link>, urls: &[String]) -> Result<(), String> {
+    for u in urls.iter().map(|u| u.trim()).filter(|u| !u.is_empty()) {
+        if !(u.starts_with("https://") || u.starts_with("http://")) {
+            return Err(format!("\"{u}\" isn't a link; a link starts with https://"));
+        }
+        if !links.iter().any(|l| l.url == u) {
+            links.push(Link::from_url(u));
+        }
+    }
+    Ok(())
 }
 
 pub fn is_item(it: &Item) -> bool {
@@ -232,6 +251,7 @@ pub fn create<Tz: TimeZone>(
         it.course_id = Some(class_id(c, courses)?);
     }
     add_tags(&mut it.tags, &n.tags);
+    add_links(&mut it.links, &n.links)?;
     Ok(it)
 }
 
@@ -291,6 +311,10 @@ pub fn edit<Tz: TimeZone>(
     for t in c.remove_tags.iter().map(|t| tag(t)) {
         it.tags.retain(|x| !x.eq_ignore_ascii_case(&t));
     }
+    add_links(&mut it.links, &c.add_links)?;
+    for u in c.remove_links.iter().map(|u| u.trim()) {
+        it.links.retain(|l| l.url != u);
+    }
     if let Some(p) = c.priority {
         it.priority = p.min(3);
     }
@@ -335,6 +359,29 @@ mod tests {
         assert_eq!(it.tags, vec!["advising"]);
         assert_eq!(it.end.unwrap() - it.due.unwrap(), chrono::Duration::minutes(30));
         assert!(create(&NewItem::default(), &[], &pst(), now(), "dev").is_err());
+    }
+
+    #[test]
+    fn links_are_added_once_and_taken_off() {
+        let n = NewItem {
+            title: "Read chapter 3".into(),
+            links: vec!["https://example.com/ch3".into()],
+            ..Default::default()
+        };
+        let mut it = create(&n, &[], &pst(), now(), "dev").unwrap();
+        assert_eq!(it.links.len(), 1);
+        let more = Change {
+            add_links: vec!["https://example.com/ch3".into(), " https://youtu.be/abc ".into()],
+            ..Default::default()
+        };
+        assert!(edit(&mut it, &more, &[], &pst()).unwrap());
+        assert_eq!(it.links.len(), 2);
+        assert_eq!(it.links[1].url, "https://youtu.be/abc");
+        let off = Change { remove_links: vec!["https://example.com/ch3".into()], ..Default::default() };
+        assert!(edit(&mut it, &off, &[], &pst()).unwrap());
+        assert_eq!(it.links.len(), 1);
+        let bad = Change { add_links: vec!["chapter 3".into()], ..Default::default() };
+        assert!(edit(&mut it, &bad, &[], &pst()).is_err());
     }
 
     #[test]

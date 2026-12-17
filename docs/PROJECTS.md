@@ -17,7 +17,9 @@ Each of these is an ordinary item on your list, so steps show in Today, Do first
 - **Projects** in the sidebar (under Plan) opens every project in progress: a progress bar, how many steps are done, what is due today, the next checkpoint, then each checkpoint with its steps. The red number beside it counts the steps you are behind on, across all projects.
 - **Today** and **Do first** show project steps beside your other work, each with its project's name. Missed steps sit in the Overdue group at the top of Today and rank first in Do first.
 - **The top bar** shows "N behind" whenever you are behind. Click it to open Projects.
-- **Check a step off** like any item: click its circle or press `X`. Select a step to change its title, day, or notes.
+- **Open a step** by clicking it in Projects (or `Enter` on the selected one; from other views, select it and press **Open step**). You see its instructions, its day, its checkpoint, where it sits in the project, and its links plus the project's. **Previous** and **Next** walk the project in day order.
+- **Ask about a step** in the chat under it. The AI already has the step and the whole project, so "what do I type first?" needs no explaining. **Break it down** writes a checklist you can save as the step's instructions with Apply, and links it suggests attach with Apply too. The chat starts on Sonnet, and the model chips in the chat change it. See `docs/AI.md`.
+- **Check a step off** like any item: click its circle or press `X`, or use **Done** in the open step. **Edit** there changes its title, day, or notes.
 - **Archive** a finished or abandoned project from its head. The steps still open are dropped so they leave your lists, and what you finished stays as the record. Undo brings everything back.
 
 ## Reminders

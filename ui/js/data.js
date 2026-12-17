@@ -124,7 +124,7 @@
     const pid = "i" + (seq + 1), step = (title, day, cp, o) => item(Object.assign({ title, due: eod(day), plan: Object.assign({ id: pid, role: cp === true ? "checkpoint" : "step" }, typeof cp === "string" ? { checkpoint: cp } : {}) }, o));
     items.push(item({ title: "Winter break plan", kind: "info", notes: "Python and Linux, a little each day, so the robotics project starts warm.", links: [["Full plan", "https://claude.ai/"]], plan: { id: pid, role: "project" } }));
     const cp1 = step("Git works and the first commit is on GitHub", 1, true), cp2 = step("The parser turns a sentence into JSON", 6, true);
-    items.push(step("Install WSL and Ubuntu", -2, cp1.id, { status: "done", est: 45 }), step("Terminal basics", -1, cp1.id, { est: 30 }), step("Python venv and VS Code", 0, cp1.id, { est: 40 }), step("Practice repo on GitHub", 1, cp1.id, { est: 30 }), cp1,
+    items.push(step("Install WSL and Ubuntu", -2, cp1.id, { status: "done", est: 45 }), step("Terminal basics", -1, cp1.id, { est: 30, notes: "Get around without the mouse.\n\n- [ ] `pwd`, `ls -la` and `cd` until they feel boring\n- [ ] Make a folder with `mkdir` and a file with `touch`\n- [ ] Read a file with `cat` and `less`\n\n> [!TIP]\n> Tab finishes a name for you." }), step("Python venv and VS Code", 0, cp1.id, { est: 40 }), step("Practice repo on GitHub", 1, cp1.id, { est: 30 }), cp1,
       step("Python 1, coming from C++", 2, cp2.id, { est: 45 }), step("Python 2, data structures", 3, cp2.id, { est: 45 }), step("Python 3, strings and JSON", 5, cp2.id, { est: 45 }), step("Mini project, version 1", 6, cp2.id, { est: 60 }), cp2);
     return { courses: JSON.parse(JSON.stringify(courses)), items, calendarSeries: JSON.parse(JSON.stringify(calendarSeries)) };
   };
