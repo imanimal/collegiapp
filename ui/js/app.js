@@ -2519,6 +2519,7 @@
   function aiHTML(val) {
     const a = S.ai, p = aiPrefs(), tool = aiTool(), it = a.note && find(a.note), n = S.note && S.note.id === a.note ? S.note : null;
     const sel = n && n.ed ? n.ed.selectionMD() : "", running = a.run && a.run.status === "running";
+    const pics = it ? new Set(((sel || (n && n.ed ? n.ed.md() : it.notes) || "").match(/\]\(data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+\)/gi) || [])).size : 0;
     const src = !it && a.source, srcChip = src ? `<span class="chip on static" title="${esc(src.url || src.title || "")}">${ic(src.kind === "email" ? "inbox" : "ext")}${esc(src.kind === "email" ? "This email" : src.kind === "selection" ? "The selection" : "This page")}${src.title ? " · " + esc(src.title.length > 40 ? src.title.slice(0, 39) + "…" : src.title) : ""}</span><button class="chip" data-act="aiDropSource" aria-label="Leave it out">${ic("close")}</button>` : "";
     const si = !it && a.item && find(a.item), sw = si ? stepWord(si) : "";
     const presets = (it ? CA.ai.NOTE_PRESETS : si ? CA.ai.STEP_PRESETS : src ? CA.ai.SOURCE_PRESETS : CA.ai.PRESETS).map(([l], i) => `<button class="chip" data-act="aiPreset" data-i="${i}">${esc(l)}</button>`).join("");
@@ -2528,14 +2529,14 @@
       ${aiModelRow(tool)}
       <div class="ai-pre">${presets}</div>
       <textarea id="aiIn" rows="3" aria-label="Ask your AI" placeholder="${it ? "About this note, e.g. “make it a study guide with a checklist”" : si ? "About this " + sw + ", e.g. “what do I type first?”" : src ? "About " + CA.ai.SOURCE_NAMES[src.kind] + ", e.g. “add the due dates and skip the rest”" : "Anything, e.g. “plan tonight around the 130A homework”"}">${esc(val || "")}</textarea>
-      <div class="ai-share"><span class="dim">Shares</span>${srcChip}${si ? `<span class="chip on static">${ic(si.plan ? "projects" : "check")}This ${sw}</span>${si.plan ? `<span class="chip on static">Its project</span>` : ""}` : ""}${it ? `<span class="chip on static">${ic("notes")}${sel ? "The selection" : "This note"}</span>` : ""}${share}</div>
+      <div class="ai-share"><span class="dim">Shares</span>${srcChip}${si ? `<span class="chip on static">${ic(si.plan ? "projects" : "check")}This ${sw}</span>${si.plan ? `<span class="chip on static">Its project</span>` : ""}` : ""}${it ? `<span class="chip on static">${ic("notes")}${sel ? "The selection" : "This note"}</span>` : ""}${pics ? `<span class="chip ${aiSees(tool) ? "on " : ""}static" title="${aiSees(tool) ? "Your AI looks at the drawings and pictures in this note" : "Only Claude Code can look at pictures. Here your AI gets where each one sits, not what it shows"}">${aiSees(tool) ? plural(Math.min(pics, AI_PIC.max), "picture") : "Pictures not seen"}</span>` : ""}${share}</div>
       <div class="ai-go"><button class="btn primary" data-act="aiGo" ${running ? "disabled" : ""}>${ic("ai")}${running ? "Thinking…" : "Ask"}<kbd>${MOD} Enter</kbd></button>${running ? `<button class="btn" data-act="aiStop">Stop</button>` : ""}<span class="sp"></span><button class="btn ghost sm" data-act="aiRules" title="Notes tagged #ai are instructions your AI always gets">My AI rules</button></div>
       <div class="ai-out" id="aiOut">${aiOutHTML()}</div></div>`;
   }
   function aiOutHTML() {
     const a = S.ai, r = a && a.run;
     if (!r) return `<p class="dim">Your AI gets Collegiapp's formatting rules, your notes tagged <b>#ai</b> and only what's marked under Shares. Changes wait for you to click Apply, and ${MOD}+Z undoes them.</p>`;
-    if (r.status === "paste") return `<div class="ai-paste"><p>The prompt is on your clipboard and ${esc((CA.ai.SITES.find((x) => x[0] === aiPrefs().site) || CA.ai.SITES[0])[1])} opened in your browser. Paste it there${r.prefilled ? " (it may already be filled in)" : ""}, then paste the whole reply here:</p>
+    if (r.status === "paste") return `<div class="ai-paste"><p>The prompt is on your clipboard and ${esc((CA.ai.SITES.find((x) => x[0] === aiPrefs().site) || CA.ai.SITES[0])[1])} opened in your browser. Paste it there${r.prefilled ? " (it may already be filled in)" : ""}, then paste the whole reply here:</p>${r.blind ? `<p class="dim">This note's ${r.blind === 1 ? "picture doesn't" : "pictures don't"} travel by copy and paste. The chat gets where ${r.blind === 1 ? "it sits" : "each one sits"}, not what ${r.blind === 1 ? "it shows" : "they show"}. Use Claude Code in the desktop app to have ${r.blind === 1 ? "it" : "them"} looked at.</p>` : ""}
       <textarea id="aiPaste" rows="5" aria-label="The AI's reply" placeholder="Paste the reply…"></textarea><div class="ai-go"><button class="btn primary" data-act="aiPasteGo">Read reply<kbd>${MOD} Enter</kbd></button><button class="btn ghost" data-act="aiCopy">Copy the prompt again</button></div></div>`;
     if (r.status === "error") return `<div class="ai-err">${ic("close")}<span>${esc(r.err)}</span></div>${r.hint ? `<p class="dim">${r.hint}</p>` : ""}`;
     const pr = CA.ai.parse(r.text, r.media), it = a.note && find(a.note), si = !it && a.item && find(a.item), sw = si ? stepWord(si) : "", hasSel = !!(S.note && S.note.ed && S.note.ed.selectionMD());
@@ -2569,6 +2570,30 @@
       courses: p.share.courses ? S.courses.filter((c) => c.included).map((c) => `- ${c.code} (${c.tag}): ${c.title}`) : [],
     };
   }
+  // The note's drawings and pasted pictures as PNGs the AI can look at, in stand-in order (drawing:1 first). A drawing
+  // is an SVG, so it's painted on white at a readable size; a photo is scaled down when it's large. One that won't
+  // load is left out with its number, so the rest still line up.
+  const AI_PIC = { max: 8, edge: 1400, min: 480 };
+  function aiPicture(src) {
+    return new Promise((res) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w0 = img.naturalWidth || 600, h0 = img.naturalHeight || 400, svg = /^data:image\/svg/i.test(src);
+          let k = Math.min(1, AI_PIC.edge / Math.max(w0, h0)); if (svg) k = Math.min(AI_PIC.edge / Math.max(w0, h0), Math.max(1, AI_PIC.min / Math.min(w0, h0)));
+          if (!svg && k === 1 && /^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) { const m = /^data:(image\/[a-z]+);base64,(.+)$/i.exec(src); return res({ mime: m[1].toLowerCase(), data: m[2] }); }
+          const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+          const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+          res({ mime: "image/png", data: c.toDataURL("image/png").split(",")[1] });
+        } catch (e) { res(null); }
+      };
+      img.onerror = () => res(null);
+      img.src = src;
+    });
+  }
+  const aiPictures = (media) => Promise.all(media.slice(0, AI_PIC.max).map(aiPicture)).then((list) => list.map((x, i) => x && Object.assign(x, { n: i + 1 })).filter(Boolean));
+  // whether what answers can look at pictures: Claude Code can; a chat website gets text alone
+  const aiSees = (tool) => tool.kind === "cli" && tool.id === "claude";
   function aiGo() {
     const a = S.ai, inp = $("#aiIn"), ask = inp ? inp.value.trim() : a.ask;
     if (!a || !ask) return refuse(inp);
@@ -2578,16 +2603,22 @@
     const ctx = aiContext(ask), media = [];
     if (ctx.note) ctx.note.notes = CA.ai.pack(ctx.note.notes, media);
     ctx.selection = CA.ai.pack(ctx.selection, media);
-    const sys = CA.ai.system(S.items), prompt = CA.ai.prompt(ctx), tool = aiTool(), p = aiPrefs();
+    const sys = CA.ai.system(S.items), tool = aiTool(), p = aiPrefs();
     const r = (a.run = { id: CA.store.uuid(), text: "", status: "running", t0: Date.now(), applied: {}, media });
     if (tool.kind === "cli") {
-      CA.store.invoke("ai_run", { id: r.id, tool: tool.id, prompt, system: sys, model: aiModelArg(tool), effort: p.effort || null }).then((res) => {
+      // the pictures are drawn first, and the prompt says which stand-in each one is
+      (aiSees(tool) && media.length ? aiPictures(media) : Promise.resolve([])).then((pics) => {
+        if (a.run !== r || r.status !== "running") return null;
+        r.pics = pics.length; ctx.pictures = pics.map((x) => x.n);
+        return CA.store.invoke("ai_run", { id: r.id, tool: tool.id, prompt: CA.ai.prompt(ctx), system: sys, model: aiModelArg(tool), effort: p.effort || null, images: pics.map((x) => ({ mime: x.mime, data: x.data })) });
+      }).then((res) => {
+        if (!res) return;
         if (a.run !== r) return;
         r.text = res.text || r.text; r.status = res.error ? "error" : "done"; r.err = res.error; r.hint = res.hint ? esc(res.hint) : ""; r.usage = res.usage || "";
         if (!res.error) CA.sound.ding(); aiRender(); // the carriage's bell at the end of the reply
       }).catch((e) => { if (a.run === r) { r.status = "error"; r.err = String(e); aiRender(); } });
     } else {
-      r.status = "paste"; r.chat = CA.ai.forChat(sys, prompt);
+      r.status = "paste"; r.chat = CA.ai.forChat(sys, CA.ai.prompt(ctx)); r.blind = media.length;
       const url = CA.ai.siteUrl(p.site, r.chat); r.prefilled = /\?q=/.test(url);
       copyOut(r.chat, null, "Prompt copied · paste it into the chat").then(() => openLink(url));
     }
@@ -4373,6 +4404,6 @@
     toast(`Done${it ? " · " + esc(it.title) : ""}. Still focusing until ${mTime(f.end)}${next ? " · next: " + esc(next.title) : ""}`, { ms: 7000 });
     if (S.overlay === "focus") showFocus(false); else renderAll();
   }
-  CA.app = { init() { bind(); bridge(); renderAll(); bindFrame(); bindPower(); setInterval(tick, 1000); }, renderAll, toast, sideEdit, openQuick, openPalette, startFocus, simulate, go, VIEWS, focusTop, openFocusSetup, select, openNote, newNote, openAI,
+  CA.app = { aiPictures, init() { bind(); bridge(); renderAll(); bindFrame(); bindPower(); setInterval(tick, 1000); }, renderAll, toast, sideEdit, openQuick, openPalette, startFocus, simulate, go, VIEWS, focusTop, openFocusSetup, select, openNote, newNote, openAI,
     ic, icons: Object.keys(PIX) }; // the pixel icons, also drawn by the UI kit sheet (docs/UIKit/index.html)
 })();

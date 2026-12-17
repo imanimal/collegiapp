@@ -16,7 +16,7 @@
   const SITES = [["claude", "Claude", "https://claude.ai/new", true], ["chatgpt", "ChatGPT", "https://chatgpt.com/", true], ["gemini", "Gemini", "https://gemini.google.com/app", false]];
 
   // What the AI knows about the app. The Markdown rules are notes.js's (docs/NOTES.md); the grammar is quickadd.rs's.
-  const RULES = `You are the assistant inside Collegiapp, a university student's planner and notes app. You only write text: you can't open files, browse or run tools. The app shows your reply and applies the blocks below when the user clicks Apply.
+  const RULES = `You are the assistant inside Collegiapp, a university student's planner and notes app. You only write text: you can't open files, browse or run tools. When pictures are attached you can look at them. The app shows your reply and applies the blocks below when the user clicks Apply.
 
 HOW TO REPLY
 Say what you did or found in a few plain sentences. Put anything the app should change in blocks, each opened by a line starting with ::: and closed by a line that is only :::
@@ -120,6 +120,7 @@ QUICK-ADD GRAMMAR (each line of :::items)
       parts.push(`THE NOTE IN CONTEXT\nTitle: ${ctx.note.title || "(untitled)"}${ctx.note.course ? "\nClass: " + ctx.note.course : ""}${ctx.note.tags && ctx.note.tags.length ? "\nTags: " + ctx.note.tags.map((t) => "#" + t).join(" ") : ""}\n${fence("NOTE", ctx.note.notes || "(empty)")}`);
       if (ctx.selection) parts.push(`SELECTED TEXT (an :::insert replaces it)\n${fence("SELECTION", ctx.selection)}`);
     }
+    if (ctx.pictures && ctx.pictures.length) parts.push(`ATTACHED PICTURES\nThe note's drawings and pictures are attached for you to look at, in this order: ${ctx.pictures.map((n, i) => `picture ${i + 1} is (drawing:${n})`).join(", ")}. Use what they show. In what you write, still refer to each one only by its stand-in, exactly as it appears in the note.`);
     if (ctx.item) {
       const x = ctx.item, K = x.label.toUpperCase(), head = [`Title: ${x.title}`, x.kind && "Kind: " + x.kind, x.day && "Day: " + x.day, x.state && "State: " + x.state, x.est && "Estimate: " + x.est,
         x.course && "Class: " + x.course, x.checkpoint && "Checkpoint it leads to: " + x.checkpoint, x.links.length && "Links: " + x.links.join(", ")].filter(Boolean).join("\n");

@@ -972,15 +972,24 @@ mod http {
             let Ok(id) = Uuid::parse_str(id.trim_matches('/')) else {
                 return missing();
             };
-            let state = app.state::<SharedState>();
-            let g = lock(&state);
-            match g
-                .data
-                .items
-                .iter()
-                .find(|it| it.id == id && core::is_note(it))
-            {
-                Some(it) => (200, json!({ "note": core::read(it, &g.data.courses) })),
+            // the note is copied out, so its drawings are painted without holding the app's state
+            let found = {
+                let state = app.state::<SharedState>();
+                let g = lock(&state);
+                g.data
+                    .items
+                    .iter()
+                    .find(|it| it.id == id && core::is_note(it))
+                    .map(|it| (core::read(it, &g.data.courses), core::pack(&it.notes).1))
+            };
+            match found {
+                Some((note, media)) => {
+                    let mut v = json!(note);
+                    let p = crate::pictures::pictures(&media);
+                    v["images"] = json!(p.images);
+                    v["missed"] = json!(p.missed);
+                    (200, json!({ "note": v }))
+                }
                 None => missing(),
             }
         }

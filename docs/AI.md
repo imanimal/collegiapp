@@ -47,7 +47,8 @@ Either way, the reply comes back as changes you look at and apply with a click.
 
 - **How to reply:** a few plain sentences, then blocks the app can apply.
 - **Collegiapp Markdown:** the only formatting a note holds (`docs/NOTES.md`), with sentence-case headings and short paragraphs.
-- **Drawings:** a note's drawings go out as numbered stand-ins, `![Drawing|center 40%](drawing:1)`, instead of their tens of kilobytes of base64 (`CA.ai.pack`). The AI keeps them where they belong and can't make new ones; `CA.ai.parse` puts the real drawings back in what it returns.
+- **Drawings and pictures:** in the text, each one is a numbered stand-in, `![Drawing|center 40%](drawing:1)`, instead of its tens of kilobytes of base64 (`CA.ai.pack`). The AI keeps them where they belong and can't make new ones; `CA.ai.parse` puts the real ones back in what it returns.
+- **What they show:** with Claude Code, the app also sends each drawing and picture as an image (up to eight a request), so the AI can read a diagram or a pasted screenshot. A drawing is painted on white as a PNG first (`aiPictures` in `ui/js/app.js`), and the prompt says which image is which stand-in. Claude Code takes them as one stream-json message (`src-tauri/src/ai.rs`). Codex, Gemini and the chat websites get the text alone, and the Shares row says "Pictures not seen".
 - **The quick-add grammar:** for the tasks it writes, including `whenfree`.
 
 **Your standing instructions** are notes tagged `#ai`. Write them like any note ("Use Cornell headings for lecture notes", "Always end with a summary table"); they're added to every request as the user's own rules and sync with your notes. Collegiapp Markdown still limits what they can ask for.
@@ -69,6 +70,8 @@ With a step or item in context, `:::replace` saves the text as its instructions 
 Every apply is one undo step: `Ctrl+Z` puts the note back as it was, and the undone AI version goes to the trash.
 
 ## From Claude Desktop
+
+`read_note` attaches a note's drawings and pictures as images, so Claude sees them there too (`src-tauri/src/pictures.rs` on the desktop, `connector/pictures.js` in the hosted connector).
 
 The other way round, Claude can write your notes from its own chats and projects without the app open in front of you: `integrations/claude-desktop` is an MCP server for Claude Desktop and Claude Code. The app carries it (`src-tauri/src/mcp.rs`): **Add to Claude Desktop** in Connect sources › Assistants saves it as an extension, `Collegiapp.mcpb`, and opens it for Claude's Install dialog, and **Add to Claude Code** adds it with `claude mcp add`. Releases carry the `.mcpb` too, and `python integrations/claude-desktop/install.py` adds the repo's copy to both for working on it. It reaches the running app over the bridge (`src-tauri/src/bridge.rs`, `/v1/notes` and `/v1/classes`, with the core's `notes.rs` doing the work) and can search, read, create, append to, retitle, file, tag, pin and archive notes, list classes and add tasks in the quick-add grammar. It also makes and changes projects, your long plans of small dated steps (`/v1/projects`, `docs/PROJECTS.md`).
 

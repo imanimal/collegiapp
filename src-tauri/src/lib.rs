@@ -46,6 +46,7 @@ mod gradescope;
 mod mcp;
 mod ocr;
 mod power;
+mod pictures;
 mod presence;
 mod quizzes;
 mod start;

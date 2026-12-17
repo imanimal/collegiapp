@@ -156,7 +156,7 @@ function makeHandler({ key, apiKey, projectId, origin, page, fetch = globalThis.
         const t = tools(api).find((x) => x.name === p.name);
         if (!t) return fail(-32602, "Unknown tool: " + p.name);
         try {
-          return ok({ content: [{ type: "text", text: await t.run(p.arguments || {}) }] });
+          return ok({ content: server.content(await t.run(p.arguments || {})) });
         } catch (e) {
           if (e instanceof Unauthorized) throw e;
           const text = e instanceof server.Fail ? e.message : "Collegiapp: " + (e && e.message);

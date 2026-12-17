@@ -137,6 +137,23 @@ function call(method, path, { body, headers = {} } = {}) {
   assert.ok(t.includes(`(id ${note.id})`) && t.includes("CMPSC 130A") && t.includes("1/2 done"), t);
   t = await tool("read_note", { id: note.id });
   assert.ok(t.includes("](drawing:1)") && !t.includes("base64"), t);
+  assert.ok(t.includes("Not attached") && t.includes("(drawing:1)"), "a drawing that can't be drawn is named, and the note still reads");
+  // pictures: a pasted PNG goes as it is, and a drawing is painted as a PNG when resvg is installed
+  {
+    const { pictures, canDraw } = require("./pictures");
+    const svg = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100"><g fill="none" font-family="Arial, sans-serif"><path d="M10 80 L100 10 L190 80 Z" stroke="#c00" stroke-width="4"/><text x="60" y="95" fill="#000" font-size="14">triangle</text></g></svg>').toString("base64");
+    const p = pictures([svg, "data:image/png;base64,iVBORw0KGgo=", "data:text/html;base64,AAAA"]);
+    assert.deepStrictEqual(p.images.find((x) => x.n === 2), { n: 2, mime: "image/png", data: "iVBORw0KGgo=" });
+    assert.ok(p.missed.includes(3));
+    if (canDraw()) {
+      const d = p.images.find((x) => x.n === 1);
+      assert.ok(d && d.mime === "image/png" && Buffer.from(d.data, "base64").subarray(1, 4).toString() === "PNG", "the drawing is a PNG");
+      if (process.env.PICTURE_OUT) require("fs").writeFileSync(process.env.PICTURE_OUT, Buffer.from(d.data, "base64"));
+    } else assert.ok(p.missed.includes(1));
+    const c = require("./ui/server.js").content({ text: "note", images: p.images.slice(0, 1) });
+    assert.strictEqual(c[0].text, "note");
+    if (c[1]) assert.deepStrictEqual(Object.keys(c[1]).sort(), ["data", "mimeType", "type"]);
+  }
   await tool("update_note", { id: note.id, text: "Binary heaps, rewritten\n\n![Drawing|center 40%](drawing:1)" });
   let saved = JSON.parse(docs.get(`${ROOT}/users/${UID}/items/${note.id}`).j.stringValue);
   assert.ok(saved.notes.includes("data:image/svg+xml;base64,AAAA"), "the drawing comes back");

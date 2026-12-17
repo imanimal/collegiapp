@@ -38,6 +38,8 @@ tonic-prost = "0.14"
 prost = "0.14"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net"] }
 futures-util = "0.3"
+resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+base64 = "0.23.1"
 
 # desktop only (lib.rs gates their use with #[cfg(desktop)])
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

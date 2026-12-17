@@ -24,18 +24,54 @@ const MARKDOWN = `COLLEGIAPP MARKDOWN (the only formatting a note can hold)
 - "- " bullets, "1. " numbered items, "- [ ] " and "- [x] " checklist items. Nest any list by indenting two spaces.
 - "> " quotes. A callout is a quote whose first line is [!NOTE], [!TIP], [!IMPORTANT] or [!WARNING].
 - Code blocks fenced with \`\`\` (a language after the opening fence is fine), a divider is ---, tables use | pipes | with a | --- | line under the header row.
-- Drawings appear as ![Drawing|center 40%](drawing:1). Keep each one exactly as written, where it belongs unless the user asks to move it; you can't make new ones.
+- Drawings and pictures appear as ![Drawing|center 40%](drawing:1). read_note attaches what each one shows as an image. Keep each stand-in exactly as written, where it belongs unless the user asks to move it; you can't make new ones.
 - Nothing else: no HTML besides <u>, no other images, footnotes, math markup or heading levels past ###. Write formulas in plain text or \`code\`.
 - Headings in sentence case. Students skim: short paragraphs, lists where they help, ==highlight== only the few things to remember.`;
 
 const GRAMMAR = `Each task is one line in Collegiapp's quick-add grammar: the words left over are the title. A class like 130a or cs16 sets the course; dates like fri, tmr, 11/12, "in 3d"; times like 5pm or 11:59p; a range like 2-3pm (or "5pm for 1h") gives it an end and makes it an event unless a kind word says otherwise; ~2h is an estimate; ! !! !!! is priority; #tag; @place; whenfree moves it to the nearest slot clear of classes and events. Words like hw, lab, quiz, midterm, final, read, project, apply or oh set the kind. Example: pa3 130a fri 11:59p ~4h !!`;
 
+// What each tool is for, in the words a user would say it. This one table is the tool map in the server
+// instructions and the opening of each tool's description (makeTools), so a chatbot meets every tool twice and a tool
+// can't be added without a line here (test.js checks, along with a description on every option).
+const GUIDE = [
+  ["Notes", [
+    ["search_notes", "Find notes. Start here whenever the user mentions their notes, something they wrote down, or asks what their notes say."],
+    ["read_note", "Read one note in full and see its drawings and pictures. Do this before you quote, summarize or change a note."],
+    ["create_note", "Save something new as a note: \"save this\", \"jot this down\", \"write up\", \"make a study guide\"."],
+    ["append_to_note", "Add to the end of a note the user already has. The safe way to add, since nothing else in it changes."],
+    ["update_note", "Rewrite, rename, re-file, tag, pin or archive a note."],
+  ]],
+  ["The list and calendar (items)", [
+    ["search_items", "Find tasks, homework, deadlines, exams, classes, events and appointments: \"what's due\", \"what do I have today\", \"when is my midterm\"."],
+    ["read_item", "Read one item in full: its whole notes and its links."],
+    ["add_item", "Add one event or task with exact times, a place and links: \"put this on my calendar\", \"add a deadline\"."],
+    ["add_tasks", "Add several to-dos at once, one short line each."],
+    ["update_item", "Change one item: mark it done, reschedule, rename, add notes, attach or remove links, or delete it."],
+  ]],
+  ["Projects (long-term plans)", [
+    ["list_projects", "See every long-term plan with its progress and how many steps are behind: \"how am I doing on my plan\"."],
+    ["read_project", "Read one plan in full: every checkpoint and step with its id, day and state. Do this before you change it."],
+    ["create_project", "Turn a goal into a plan of small dated steps under checkpoints: \"make me a plan\", \"a study schedule\", \"break this into days\"."],
+    ["update_project", "Change a plan: add, edit, move, finish, adopt or drop steps and checkpoints, or shift the schedule when the user falls behind."],
+  ]],
+  ["Classes", [
+    ["list_classes", "The user's classes, and the names every class option accepts."],
+  ]],
+];
+const USE = new Map(GUIDE.flatMap(([, rows]) => rows));
+
 const INSTRUCTIONS = `Collegiapp is the user's planner and notes app (they're a university student). These tools reach it on this computer while it runs, even in the tray, so the user doesn't have to open it.
+
+EVERY TOOL (${USE.size} in all; choose by what the user wants)
+${GUIDE.map(([group, rows]) => `${group}\n${rows.map(([name, use]) => `- ${name}: ${use}`).join("\n")}`).join("\n")}
+
+HOW TO WORK
+- Look before you act: search, then read, then change. Ids come from the search and list tools.
 - When the user asks to save, jot, write up or keep something in their notes, write it with create_note. To add to a note they already have, find it with search_notes and use append_to_note. Say what you saved; don't repeat the whole note in the chat unless asked.
 - Notes tagged #ai hold the user's standing rules for notes an AI writes: search "#ai" before writing and follow them.
 - update_note with text replaces the whole note (the old text goes to the app's trash). Read it first and keep every fact, link, number, date and checkbox the user wrote unless they asked you to drop it. Prefer append_to_note for additions.
-- Everything else on the user's list (tasks, assignments, exams, classes, events, appointments) is an item. Look before you act: search_items finds them (its query takes words plus kind:event, due:today, due<=week, course:130a, status:todo), read_item shows one in full, update_item changes, finishes (status done) or deletes one, and add_item puts a new event or task on the list with real times. Both attach links (links on add_item, add_links and remove_links on update_item): when the user gives you a page, video or document for an item, attach it instead of pasting it into the notes. The user's Google Calendar events arrive as items too, and an item you add here shows in the app on every device they sync.
-- A project is a long-term plan the user follows a day at a time: small dated steps grouped under checkpoints (milestones). list_projects shows each with its progress and how many steps are behind, read_project shows every checkpoint and step with its id, create_project makes one in a single call, and update_project changes one with a batch of operations (add_step, add_checkpoint, edit, adopt, drop, shift). Read a project before you change it and name steps by id, so what the user checked off stays checked off. Keep each step small and concrete, something to do in one sitting on its day; a day off has no step. A missed step keeps its date and shows as behind until the user does it or you move it, so when they fall behind, replan with shift or edit instead of deleting.
+- Everything on the list that isn't a note is an item, and the user's Google Calendar events arrive as items too. search_items takes words plus filters (kind:event, due:today, due<=week, course:130a, status:todo). When the user gives you a page, video or document for an item, attach it as a link (links on add_item, add_links on update_item) instead of pasting it into the notes. An item you add shows in the app on every device they sync.
+- A project is a long-term plan the user follows a day at a time: small dated steps grouped under checkpoints (milestones). Read a project before you change it and name steps by id, so what the user checked off stays checked off. Keep each step small and concrete, something to do in one sitting on its day; a day off has no step. A missed step keeps its date and shows as behind until the user does it or you move it, so when they fall behind, replan with update_project's shift or edit instead of deleting.
 - Write times as the user's local time like 2026-11-04T14:00, or with an offset. Check today's date before you resolve "tomorrow" or "Friday".
 - File a note under a class when it's for one (list_classes shows them; a code like "CMPSC 130A" or an alias works).
 - The first call asks the user to click Allow in Collegiapp. If a tool says it's waiting for that, tell the user the code and to click Allow, then try again.
@@ -43,6 +79,9 @@ const INSTRUCTIONS = `Collegiapp is the user's planner and notes app (they're a 
 ${MARKDOWN}`;
 
 class Fail extends Error {}
+// A tool's answer as MCP content: its text, then any pictures (a note's drawings) for the model to look at.
+const content = (out) => (typeof out === "string" ? [{ type: "text", text: out }]
+  : [{ type: "text", text: out.text }].concat((out.images || []).map((i) => ({ type: "image", data: i.data, mimeType: i.mime }))));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ───────────── the bridge ───────────── */
@@ -197,7 +236,7 @@ const STEP = { type: "object", properties: {
   title: { type: "string", description: "Short and concrete, sentence case: one sitting's work" },
   due: { type: "string", description: "The day it's for, like 2026-12-14" },
   notes: { type: "string", description: "What to do, in a line or two" },
-  est_minutes: { type: "integer", minimum: 1 },
+  est_minutes: { type: "integer", minimum: 1, description: "How long it takes" },
   links: { type: "array", items: { type: "string" }, description: "Links to the lesson or material" },
 }, required: ["title", "due"] };
 const stepIn = (s) => { const o = { title: str(s && s.title), links: list(s && s.links) }; for (const k of ["due", "notes"]) if (s && typeof s[k] === "string") o[k] = s[k]; if (s && Number.isInteger(s.est_minutes)) o.est_minutes = s.est_minutes; return o; };
@@ -205,7 +244,11 @@ const checkpointIn = (c) => Object.assign(stepIn(c), { steps: (Array.isArray(c &
 
 // The tools over an `api(method, path, body)` that answers like the bridge's routes. Here it's the app on this
 // computer; the hosted connector (functions/, for Claude in the cloud) answers the same routes from Firestore.
-const makeTools = (api) => [
+const makeTools = (api) => rawTools(api).map((t) => {
+  if (!USE.has(t.name)) throw new Error("GUIDE has no line for the tool " + t.name);
+  return Object.assign({}, t, { description: `${USE.get(t.name)} ${t.description}` });
+});
+const rawTools = (api) => [
   {
     name: "search_notes",
     title: "Search notes",
@@ -227,12 +270,16 @@ const makeTools = (api) => [
   {
     name: "read_note",
     title: "Read a note",
-    description: "The whole text of one Collegiapp note, in Collegiapp Markdown, with its class and tags. Drawings show as ![Drawing|…](drawing:N) stand-ins; keep them as they are when you write the note back.",
+    description: "The whole text of one Collegiapp note, in Collegiapp Markdown, with its class and tags, and its drawings and pictures attached as images so you can see them. In the text each one is a ![Drawing|…](drawing:N) stand-in that marks where it sits; keep the stand-ins as they are when you write the note back.",
     inputSchema: { type: "object", properties: { id: { type: "string", description: "The note's id from search_notes" } }, required: ["id"] },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run(a) {
       const n = (await api("GET", "/v1/notes/" + needId(a))).note;
-      return `"${n.title}" (id ${n.id}) · ${about(n)}\n---\n${n.text || "(empty)"}`;
+      const pics = n.images || [], missed = n.missed || [];
+      const text = `"${n.title}" (id ${n.id}) · ${about(n)}\n---\n${n.text || "(empty)"}`
+        + (pics.length ? `\n---\nAttached for you to look at: ${pics.map((x, i) => `image ${i + 1} is (drawing:${x.n})`).join(", ")}.` : "")
+        + (missed.length ? `\n${pics.length ? "" : "---\n"}Not attached (couldn't be drawn here): ${missed.map((x) => `(drawing:${x})`).join(", ")}. You know where ${missed.length === 1 ? "it sits" : "they sit"}, not what ${missed.length === 1 ? "it shows" : "they show"}; say so if it matters.` : "");
+      return pics.length ? { text, images: pics } : text;
     },
   },
   {
@@ -273,12 +320,12 @@ const makeTools = (api) => [
     description: "Change an existing note: text replaces its whole text (read it first and keep what the user wrote; the old text goes to the app's trash), and title, class, tags, pinned and archived change only what you pass.",
     inputSchema: { type: "object", properties: {
       id: { type: "string", description: "The note's id from search_notes" },
-      title: { type: "string" },
+      title: { type: "string", description: "A new title" },
       text: { type: "string", description: "The whole new text, in Collegiapp Markdown, with its drawing stand-ins kept" },
       class: { type: "string", description: "A class to file it under; an empty string takes it out of its class" },
-      add_tags: { type: "array", items: { type: "string" } },
-      remove_tags: { type: "array", items: { type: "string" } },
-      pinned: { type: "boolean" },
+      add_tags: { type: "array", items: { type: "string" }, description: "Tags to add, with or without the #" },
+      remove_tags: { type: "array", items: { type: "string" }, description: "Tags to take off" },
+      pinned: { type: "boolean", description: "true keeps it at the top of Notes; false unpins it" },
       archived: { type: "boolean", description: "Archived notes leave the Notes view; the Done view keeps them" },
     }, required: ["id"] },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -325,16 +372,16 @@ const makeTools = (api) => [
     title: "Add an event or task",
     description: "Put one item on the user's list with exact times. For something that happens at a time (a meeting, appointment, dinner, office hours) give due as the start and end as the finish, which makes it an event on their calendar; for something to do, give kind (task, assignment, exam, quiz, lab, reading, project, errand, application) and due as the deadline. Attach web addresses with links. Use add_tasks instead when a quick-add line says it better.",
     inputSchema: { type: "object", properties: {
-      title: { type: "string" },
+      title: { type: "string", description: "What it is, short, sentence case" },
       kind: { type: "string", description: "event (the default when due and end are both given), task, assignment, exam, quiz, lab, reading, project, class, office_hours, ticket, errand, application" },
       due: { type: "string", description: "Local time like 2026-11-04T14:00, or with an offset; for an event, its start" },
       end: { type: "string", description: "Local time the event ends (an event with a start and no end runs an hour)" },
       class: { type: "string", description: "A class code, alias or number like 130a" },
-      location: { type: "string" },
-      notes: { type: "string" },
-      tags: { type: "array", items: { type: "string" } },
+      location: { type: "string", description: "Where it happens: a room, a building, an address or \"Zoom\"" },
+      notes: { type: "string", description: "Details or instructions, plain text" },
+      tags: { type: "array", items: { type: "string" }, description: "Tags, with or without the #" },
       links: { type: "array", items: { type: "string" }, description: "Web addresses to attach, like the assignment page, a reading or a video (each starts with https://)" },
-      priority: { type: "integer", minimum: 0, maximum: 3 },
+      priority: { type: "integer", minimum: 0, maximum: 3, description: "0 none (the default), 1 low, 2 high, 3 urgent" },
       est_minutes: { type: "integer", minimum: 1, description: "How long the work takes" },
     }, required: ["title"] },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -353,20 +400,20 @@ const makeTools = (api) => [
     description: "Change an item from the list: only what you pass changes. Reschedule it (due, end), rename it, mark it done (status \"done\") or back to todo, file it under a class, add notes, attach or take off links, or delete it. An empty string clears due, end, class or location. Items that come from Canvas or Google Calendar keep your status, notes and tags across their next refresh, but a time or title you change there is put back from the source, so change those at the source. A deleted item goes to the app's trash.",
     inputSchema: { type: "object", properties: {
       id: { type: "string", description: "The item's id from search_items" },
-      title: { type: "string" },
-      kind: { type: "string" },
-      status: { type: "string", enum: ["inbox", "todo", "doing", "done", "dropped"] },
+      title: { type: "string", description: "A new title" },
+      kind: { type: "string", description: "Change what it is: task, assignment, exam, quiz, lab, reading, project, class, office_hours, event, ticket, errand, application" },
+      status: { type: "string", enum: ["inbox", "todo", "doing", "done", "dropped"], description: "done finishes it, todo reopens it, doing marks it in progress, dropped gives it up without deleting" },
       due: { type: "string", description: "Local time like 2026-11-04T14:00; the start for a class or event; empty clears it" },
-      end: { type: "string" },
+      end: { type: "string", description: "Local time an event ends; empty clears it" },
       class: { type: "string", description: "A class code, alias or number; empty takes it out of its class" },
-      location: { type: "string" },
+      location: { type: "string", description: "Where it happens; empty clears it" },
       notes: { type: "string", description: "Replaces its notes (read_item first and keep what's there)" },
       append_notes: { type: "string", description: "Added after its notes" },
-      add_tags: { type: "array", items: { type: "string" } },
-      remove_tags: { type: "array", items: { type: "string" } },
+      add_tags: { type: "array", items: { type: "string" }, description: "Tags to add, with or without the #" },
+      remove_tags: { type: "array", items: { type: "string" }, description: "Tags to take off" },
       add_links: { type: "array", items: { type: "string" }, description: "Web addresses to attach (each starts with https://); one it already has is left alone" },
       remove_links: { type: "array", items: { type: "string" }, description: "Web addresses to take off, exactly as read_item shows them" },
-      priority: { type: "integer", minimum: 0, maximum: 3 },
+      priority: { type: "integer", minimum: 0, maximum: 3, description: "0 none, 1 low, 2 high, 3 urgent" },
       est_minutes: { type: "integer", minimum: 0, description: "0 clears it" },
       delete: { type: "boolean", description: "Delete the item" },
     }, required: ["id"] },
@@ -415,7 +462,7 @@ const makeTools = (api) => [
       class: { type: "string", description: "A class to file it under: a code, an alias, or a number like 130a" },
       links: { type: "array", items: { type: "string" }, description: "Links for the whole project, like the document with the full plan" },
       checkpoints: { type: "array", description: "In day order", items: { type: "object", properties: {
-        title: { type: "string" }, due: { type: "string", description: "The day to reach it, like 2026-12-16" }, notes: { type: "string" },
+        title: { type: "string", description: "A milestone that is plainly true or not, like \"first commit is on GitHub\"" }, due: { type: "string", description: "The day to reach it, like 2026-12-16" }, notes: { type: "string", description: "How to tell it's reached" },
         steps: { type: "array", items: STEP, description: "The steps that lead to this checkpoint" },
       }, required: ["title", "due"] } },
       steps: { type: "array", items: STEP, description: "Steps under no checkpoint" },
@@ -434,22 +481,22 @@ const makeTools = (api) => [
     description: "Change a project: title, notes, class, add_links and archived change the project itself, then ops run in order, all or nothing. Each op is an object with op set to: \"add_step\" (title, due, and optionally checkpoint, notes, est_minutes, links); \"add_checkpoint\" (title, due, and optionally notes and steps); \"edit\" (id of a step or checkpoint, then any of title, due, notes, append_notes, est_minutes, links, status, checkpoint) to rename, move to another day, finish or reopen one; \"adopt\" (id of an item already on the list from search_items, and optionally checkpoint) to make that item a step of this project, keeping its state; \"drop\" (id) to remove one (it goes to the app's trash; a dropped checkpoint leaves its steps); \"shift\" (days, and optionally from and checkpoint) to move every step and checkpoint that is still open by that many days, only those due on or after from, only that checkpoint and its steps. Steps you don't name keep their state, and a shift never moves finished ones. To split a step, edit it into the first half and add_step the rest. Archiving drops the steps still open.",
     inputSchema: { type: "object", properties: {
       id: { type: "string", description: "The project's id from list_projects" },
-      title: { type: "string" },
+      title: { type: "string", description: "A new title for the project" },
       notes: { type: "string", description: "Replaces the project's description" },
-      append_notes: { type: "string" },
+      append_notes: { type: "string", description: "Added after the project's description" },
       class: { type: "string", description: "Empty takes it out of its class" },
-      add_links: { type: "array", items: { type: "string" } },
+      add_links: { type: "array", items: { type: "string" }, description: "Web addresses to attach to the project" },
       archived: { type: "boolean", description: "true when it's finished or abandoned; false brings it back" },
-      ops: { type: "array", items: { type: "object", properties: {
-        op: { type: "string", enum: ["add_step", "add_checkpoint", "edit", "adopt", "drop", "shift"] },
+      ops: { type: "array", description: "The changes to its steps and checkpoints, run in order, all or nothing", items: { type: "object", properties: {
+        op: { type: "string", enum: ["add_step", "add_checkpoint", "edit", "adopt", "drop", "shift"], description: "Which change this is; the tool description says what each one takes" },
         id: { type: "string", description: "edit, drop: the step's or checkpoint's id from read_project; adopt: an item's id from search_items" },
-        title: { type: "string" },
+        title: { type: "string", description: "add_step, add_checkpoint: its title; edit: a new title" },
         due: { type: "string", description: "A day like 2026-12-14" },
-        notes: { type: "string" },
-        append_notes: { type: "string" },
-        est_minutes: { type: "integer", minimum: 0 },
-        links: { type: "array", items: { type: "string" } },
-        status: { type: "string", enum: ["todo", "doing", "done", "dropped"] },
+        notes: { type: "string", description: "What to do; on edit it replaces the step's instructions" },
+        append_notes: { type: "string", description: "edit: added after the step's instructions" },
+        est_minutes: { type: "integer", minimum: 0, description: "How long it takes; 0 clears it" },
+        links: { type: "array", items: { type: "string" }, description: "Web addresses to attach to the step" },
+        status: { type: "string", enum: ["todo", "doing", "done", "dropped"], description: "edit: done finishes it, todo reopens it" },
         checkpoint: { type: "string", description: "A checkpoint's id: where an added or edited step goes (empty takes it out), or the one a shift moves" },
         steps: { type: "array", items: STEP, description: "add_checkpoint: its steps" },
         days: { type: "integer", description: "shift: days later; negative is earlier" },
@@ -477,7 +524,7 @@ const makeTools = (api) => [
   {
     name: "list_classes",
     title: "List classes",
-    description: "The user's classes in Collegiapp, with the codes and aliases create_note and update_note take for class.",
+    description: "The user's classes in Collegiapp, with the codes and aliases that the class option of every note, item and project tool takes.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
     async run() {
@@ -528,9 +575,9 @@ async function dispatch(m) {
     case "tools/list": return reply({ tools: TOOLS.map(({ run, ...t }) => t) });
     case "tools/call": {
       const t = TOOLS.find((x) => x.name === p.name);
-      if (!t) return fail(-32602, "Unknown tool: " + p.name);
+      if (!t) return fail(-32602, `Unknown tool: ${p.name}. The tools are ${TOOLS.map((x) => x.name).join(", ")}.`);
       try {
-        return reply({ content: [{ type: "text", text: await t.run(p.arguments || {}) }] });
+        return reply({ content: content(await t.run(p.arguments || {})) });
       } catch (e) {
         const text = e instanceof Fail ? e.message : e && e.code === "ECONNREFUSED" ? "Collegiapp stopped answering. Open it, then try again." : "Collegiapp: " + (e && e.message);
         return reply({ content: [{ type: "text", text }], isError: true });
@@ -569,4 +616,4 @@ if (startedAsServer()) {
   process.stdin.on("end", () => process.exit(0));
 }
 
-module.exports = { TOOLS, makeTools, dispatch, INSTRUCTIONS, MARKDOWN, PROTOCOLS, VERSION, Fail };
+module.exports = { TOOLS, makeTools, dispatch, content, INSTRUCTIONS, MARKDOWN, PROTOCOLS, VERSION, Fail };

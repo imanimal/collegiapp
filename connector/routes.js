@@ -6,6 +6,7 @@
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm"), crypto = require("crypto");
 const { DEVICE } = require("./data");
+const { pictures } = require("./pictures");
 const { Fail } = require("./ui/server.js");
 
 // engine.js and store.js run as they do in the web app, on a window.CA of their own
@@ -154,7 +155,8 @@ function routes(db, uid, rt) {
     },
     async read(id) {
       const st = await state(), it = find(st, id, true);
-      return { note: Object.assign(summary(it, st), { text: pack(it.notes || "").text }) };
+      const { text, media } = pack(it.notes || "");
+      return { note: Object.assign(summary(it, st), { text }, pictures(media)) };
     },
     async create(b) {
       const st = await state(), text = trimNl(b.text || "");

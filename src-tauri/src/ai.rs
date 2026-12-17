@@ -138,12 +138,55 @@ pub fn ai_tools() -> Vec<AiTool> {
 
 /// The command line for one run. The system prompt is in `sys_file` for Claude Code; the others
 /// have no system prompt of their own, so it heads their stdin instead (`stdin_prefix`).
+/// A picture that goes with the prompt: a note's drawing or pasted picture, as the app's window
+/// rendered it (ui/js/app.js aiPictures).
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AiImage {
+    /// image/png, image/jpeg, image/gif or image/webp
+    pub mime: String,
+    /// base64
+    pub data: String,
+}
+
+/// At most this many pictures and this much base64 travel with one prompt.
+const MAX_IMAGES: usize = 8;
+const MAX_IMAGE_CHARS: usize = 6_000_000;
+
+/// The pictures a run may send: known kinds, clean base64, within the limits.
+fn usable_images(images: Option<Vec<AiImage>>) -> Vec<AiImage> {
+    let mut total = 0;
+    images
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| matches!(i.mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp"))
+        .filter(|i| !i.data.is_empty() && i.data.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)))
+        .take(MAX_IMAGES)
+        .take_while(|i| {
+            total += i.data.len();
+            total <= MAX_IMAGE_CHARS
+        })
+        .collect()
+}
+
+/// Claude Code's stream-json input: one user message, the pictures first and the prompt after.
+fn claude_message(prompt: &str, images: &[AiImage]) -> String {
+    let mut content: Vec<serde_json::Value> = images
+        .iter()
+        .map(|i| serde_json::json!({ "type": "image", "source": { "type": "base64", "media_type": i.mime, "data": i.data } }))
+        .collect();
+    content.push(serde_json::json!({ "type": "text", "text": prompt }));
+    let mut line = serde_json::json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string();
+    line.push('\n');
+    line
+}
+
 fn build(
     tool: &str,
     exe: &Path,
     sys_file: &Path,
     model: Option<&str>,
     effort: Option<&str>,
+    with_images: bool,
 ) -> Command {
     // an npm shim (.cmd) runs too: std quotes arguments for cmd.exe itself
     let mut cmd = Command::new(exe);
@@ -161,6 +204,9 @@ fn build(
                 "--verbose",
                 "--include-partial-messages",
             ]);
+            if with_images {
+                cmd.args(["--input-format", "stream-json"]);
+            }
             cmd.args([
                 "--tools",
                 "",
@@ -423,6 +469,7 @@ fn run_blocking(
     system: String,
     model: Option<String>,
     effort: Option<String>,
+    images: Option<Vec<AiImage>>,
 ) -> AiReply {
     let fail = |error: String, hint: Option<String>| AiReply {
         error: Some(error),
@@ -448,7 +495,9 @@ fn run_blocking(
     if let Err(e) = std::fs::write(&sys_file, &system) {
         return fail(format!("couldn't write the instructions: {e}"), None);
     }
-    let mut cmd = build(&tool, &exe, &sys_file, model.as_deref(), effort.as_deref());
+    // pictures go to Claude Code alone; the other CLIs take the text
+    let images = if tool == "claude" { usable_images(images) } else { Vec::new() };
+    let mut cmd = build(&tool, &exe, &sys_file, model.as_deref(), effort.as_deref(), !images.is_empty());
     cmd.current_dir(&dir);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -457,7 +506,9 @@ fn run_blocking(
             return fail(format!("couldn't start {}: {e}", exe.display()), None);
         }
     };
-    let stdin_text = if tool == "claude" {
+    let stdin_text = if !images.is_empty() {
+        claude_message(&prompt, &images)
+    } else if tool == "claude" {
         prompt
     } else {
         format!("{system}\n\n=====\n\n{prompt}")
@@ -630,9 +681,10 @@ pub async fn ai_run(
     system: String,
     model: Option<String>,
     effort: Option<String>,
+    images: Option<Vec<AiImage>>,
 ) -> Result<AiReply, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        run_blocking(app, window, id, tool, prompt, system, model, effort)
+        run_blocking(app, window, id, tool, prompt, system, model, effort, images)
     })
     .await
     .map_err(|e| e.to_string())
@@ -649,6 +701,19 @@ pub fn ai_cancel(app: AppHandle, id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_travel_as_one_stream_json_message() {
+        let img = |mime: &str, data: &str| AiImage { mime: mime.into(), data: data.into() };
+        let ok = usable_images(Some(vec![img("image/png", "aGk="), img("image/svg+xml", "aGk="), img("image/png", "not base64!")]));
+        assert_eq!(ok.len(), 1);
+        let line = claude_message("What is this?", &ok);
+        assert!(line.ends_with('\n') && !line.trim_end().contains('\n'));
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["message"]["content"][0]["source"]["media_type"], "image/png");
+        assert_eq!(v["message"]["content"][1]["text"], "What is this?");
+        assert!(usable_images(None).is_empty());
+    }
 
     #[test]
     fn reads_claude_codes_stream() {
@@ -697,12 +762,13 @@ mod tests {
             Path::new("sys.md"),
             Some("opus; rm -rf"),
             Some("silly"),
+            false,
         );
         let args: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert!(!args.iter().any(|a| a == "--model" || a == "--effort"));
+        assert!(!args.iter().any(|a| a == "--model" || a == "--effort" || a == "--input-format"));
         assert!(args
             .windows(2)
             .any(|w| w[0] == "--tools" && w[1].is_empty()));
@@ -712,6 +778,7 @@ mod tests {
             Path::new("sys.md"),
             Some("sonnet"),
             Some("low"),
+            true,
         );
         let args: Vec<String> = cmd
             .get_args()
@@ -721,5 +788,7 @@ mod tests {
             .windows(2)
             .any(|w| w[0] == "--model" && w[1] == "sonnet"));
         assert!(args.windows(2).any(|w| w[0] == "--effort" && w[1] == "low"));
+        // with pictures the prompt goes in as a stream-json message
+        assert!(args.windows(2).any(|w| w[0] == "--input-format" && w[1] == "stream-json"));
     }
 }

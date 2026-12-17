@@ -53,4 +53,6 @@ Then for every change:
 npm test && npx vercel deploy --prod --yes --global-config ~/.vercel-cli
 ```
 
+The connector has two dependencies, which Vercel installs on deploy: `@resvg/resvg-js` paints a note's drawings as PNGs for `read_note`, and `dejavu-fonts-ttf` is the font for their labels. Run `npm install` once before `npm test` to test drawing; without them a drawing is reported as not attached and everything else works.
+
 `npm test` also copies what the function shares with the repo into `connector/ui/`, which the deploy uploads. A change to `firestore.rules` needs a rules deploy: `npx firebase-tools deploy --only firestore:rules --project collegiapp`. A change to `link.js` needs a hosting deploy too (`docs/SYNC.md`). Setting a new `CONNECTOR_KEY` signs every client out. If the project's address isn't `collegiapp-connector.vercel.app`, put the real one in `link.js` `SVC`.
