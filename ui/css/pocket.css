@@ -1373,6 +1373,20 @@ html[data-motion="0"] .screen *, html[data-motion="0"] .screen *::before, html[d
 
 /* ───────────── AI: the side panel in a note, the Ask AI dialog everywhere else ───────────── */
 .dialog.ai-dlg { width: min(44em, 100%); }
+/* a step, opened (app.js openStep): its details and instructions, then the Ask AI panel */
+.dialog.step-dlg { width: min(46em, 100%); }
+.step { display: flex; flex-direction: column; gap: .5em; margin-bottom: .6em; }
+.step-c { display: flex; flex-wrap: wrap; gap: .25em .9em; font-size: .82em; color: var(--text-3); }
+.step-c > span { display: inline-flex; align-items: center; gap: .35em; }
+.step-t { display: flex; align-items: center; gap: .6em; }
+.step-t h2 { flex: 1; min-width: 0; margin: 0; font-size: 1.3em; line-height: 1.25; overflow-wrap: anywhere; }
+.step-t .chk { flex: none; display: grid; place-items: center; width: 1.6em; height: 1.6em; border-radius: 7px; border: 2px solid var(--line); background: var(--surface); color: transparent; cursor: pointer; }
+.step-t .chk.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.step .sub-h { display: flex; align-items: center; gap: .4em; margin: .5em 0 0; }
+.step-doc { max-height: min(34vh, 22em); border: 1px solid var(--line); border-radius: 10px; font-size: .92em; }
+.step-none { margin: 0; font-size: .88em; line-height: 1.5; }
+.step-l, .step-a { display: flex; flex-wrap: wrap; align-items: center; gap: .4em; }
+.step-a .sp { flex: 1; }
 .ai { display: flex; flex-direction: column; gap: .65em; min-height: 0; }
 .ns-side .ai { flex: 1; padding-top: .7em; }
 .ai-top { display: flex; align-items: center; gap: .4em; }

@@ -6,6 +6,7 @@
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm"), crypto = require("crypto");
 const { DEVICE } = require("./data");
+const { pictures } = require("./pictures");
 const { Fail } = require("./ui/server.js");
 
 // engine.js and store.js run as they do in the web app, on a window.CA of their own
@@ -154,7 +155,8 @@ function routes(db, uid, rt) {
     },
     async read(id) {
       const st = await state(), it = find(st, id, true);
-      return { note: Object.assign(summary(it, st), { text: pack(it.notes || "").text }) };
+      const { text, media } = pack(it.notes || "");
+      return { note: Object.assign(summary(it, st), { text }, pictures(media)) };
     },
     async create(b) {
       const st = await state(), text = trimNl(b.text || "");
@@ -194,6 +196,14 @@ function routes(db, uid, rt) {
     },
   };
 
+  // attach web addresses an item doesn't have yet (items.rs add_links)
+  function linkUp(links, urls) {
+    for (const u of (Array.isArray(urls) ? urls : []).map((x) => String(x).trim()).filter(Boolean)) {
+      if (!/^https?:\/\//.test(u)) throw new Fail(`"${u}" isn't a link; a link starts with https://`);
+      if (!links.some((l) => l.url === u)) links.push({ label: clip(E.linkLabel(u), 80), url: u });
+    }
+  }
+
   const items = {
     async list(q) {
       const st = await state();
@@ -221,6 +231,7 @@ function routes(db, uid, rt) {
       it.est_minutes = n.est_minutes > 0 ? n.est_minutes | 0 : null;
       if (n.class && String(n.class).trim()) it.course_id = classId(n.class, st.courses);
       addTags(it.tags, n.tags);
+      linkUp(it.links, n.links);
       await save(st, it);
       return { item: row(it, st), changed: true };
     },
@@ -250,6 +261,8 @@ function routes(db, uid, rt) {
       if (typeof c.append_notes === "string" && c.append_notes.trim()) next.notes = (next.notes ? next.notes + "\n\n" : "") + c.append_notes.trimEnd();
       addTags(next.tags, c.add_tags);
       for (const t of (c.remove_tags || []).map(tag)) next.tags = next.tags.filter((x) => x.toLowerCase() !== t.toLowerCase());
+      next.links = next.links || []; linkUp(next.links, c.add_links);
+      for (const u of (Array.isArray(c.remove_links) ? c.remove_links : []).map((x) => String(x).trim())) next.links = next.links.filter((l) => l.url !== u);
       if (Number.isInteger(c.priority)) next.priority = Math.min(3, Math.max(0, c.priority));
       if (Number.isInteger(c.est_minutes)) next.est_minutes = c.est_minutes > 0 ? c.est_minutes : null;
       const same = (a, b) => (a && b && /T/.test(a) && /T/.test(b) ? Date.parse(a) === Date.parse(b) : a === b);

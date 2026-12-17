@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["sfo1"],
   "functions": {
-    "api/index.js": { "maxDuration": 30, "includeFiles": "{app,data,routes,seal}.js,ui/**" }
+    "api/index.js": { "maxDuration": 30, "includeFiles": "{app,data,pictures,routes,seal}.js,ui/**" }
   },
   "rewrites": [
     { "source": "/mcp", "destination": "/api/index?__p=/mcp" },

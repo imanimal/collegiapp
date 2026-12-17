@@ -1453,6 +1453,68 @@
     const cnt = !shown.length ? "" : behind ? `<span class="proj-st bad">${plural(behind, "step")} behind</span>` : `${plural(today, "step")} today<span class="cnt-x"> · on track</span>`;
     return { h, n: ids.length, cnt };
   }
+  /* A step, opened: its instructions and details on top, and under them an AI that already knows the step and its
+     project (the Ask AI panel with host "step"). Any item opens this way; a project's step also shows where it sits. */
+  const stepWord = (it) => (it.plan && it.plan.role === "checkpoint" ? "checkpoint" : it.plan && it.plan.role === "step" ? "step" : E.SCHEDULED(it.kind) ? "event" : "item");
+  // the steps and checkpoints of an item's project in day order, checkpoints after the steps that lead to them
+  function stepOrder(it) {
+    if (!(it.plan && it.plan.role !== "project")) return [];
+    return E.plans.parts(S.items, it.plan.id).filter((x) => x.status !== "dropped" || x.id === it.id).sort((a, b) => (a.due == null) - (b.due == null) || (a.due || 0) - (b.due || 0) || (a.plan.role === "checkpoint") - (b.plan.role === "checkpoint") || a.created - b.created);
+  }
+  function stepState(it) {
+    if (it.status === "done") return ["ok", "Done"];
+    if (it.status === "dropped") return ["", "Dropped"];
+    if (E.SCHEDULED(it.kind) || it.due == null) return ["", ""];
+    if (it.due < S.now) return ["bad", it.plan ? "Behind" : "Overdue"];
+    return E.startOfDay(it.due) === E.startOfDay(S.now) ? ["ok", "Today"] : ["", ""];
+  }
+  function openStep(id) {
+    const it = find(id); if (!it) return;
+    if (isNote(it)) return openNote(id);
+    const same = S.ai && S.ai.host === "step" && S.ai.item === id;
+    if (!same && S.ai && S.ai.run && S.ai.run.status === "running") CA.store.invoke("ai_cancel", { id: S.ai.run.id }).catch(() => {});
+    if (!same) S.ai = { host: "step", item: id, note: null, ask: "", run: null, setup: false, source: null };
+    S.sel = id; S.insp = false;
+    const w = stepWord(it);
+    openOv("step", dialog(w[0].toUpperCase() + w.slice(1), "Esc", `<div id="stepHead"></div><div id="stepAI"></div>`, "step-dlg"));
+    if (LIVE && !S.aiTools) CA.store.invoke("ai_tools").then((t) => { S.aiTools = t || []; }).catch(() => { S.aiTools = []; }).then(() => aiRender());
+    stepRender(); aiRender(); renderAll();
+  }
+  function stepRender() {
+    const el = S.overlay === "step" && $("#stepHead"), it = el && S.ai && find(S.ai.item);
+    if (!it) return;
+    const root = it.plan && it.plan.role !== "project" ? find(it.plan.id) : null, c = courseOf(it), st = stepState(it), sched = E.SCHEDULED(it.kind);
+    const cp = root && it.plan.checkpoint ? find(it.plan.checkpoint) : null, order = stepOrder(it), at = order.findIndex((x) => x.id === it.id);
+    const crumb = [root ? `${ic("projects")}${esc(root.title)}` : "", cp ? esc(cp.title) : "", c ? `<span class="cdot" style="${kc(c)}"></span>${esc(c.code)}` : "", root ? "" : iLabel(it)].filter(Boolean);
+    const facts = [it.due != null ? (sched ? mDue(it.due) + (it.end ? " to " + mTime(it.end) : "") : dayName(it.due)) : "No date", it.est && !sched ? "~" + E.fmtDur(it.est * MIN) : "", it.location ? esc(it.location) : "",
+      root && at >= 0 ? `${at + 1} of ${order.length}` : ""].filter(Boolean);
+    const lk = (l, from) => `<button class="btn sm" data-act="open" data-url="${esc(l[1])}" title="${esc(l[1])}">${esc(l[0])}${from ? `<span class="dim"> · project</span>` : ""}${ic("ext")}</button>`;
+    const links = it.links.map((l) => lk(l)).concat(root ? root.links.filter((l) => !it.links.some((h) => h[1] === l[1])).map((l) => lk(l, true)) : []).join("");
+    const nav = (x, label) => `<button class="btn ghost sm" ${x ? `data-act="stepOpen" data-id="${x.id}" title="${esc(x.title)}"` : "disabled"}>${label}</button>`;
+    el.innerHTML = `<div class="step">
+      <div class="step-c">${crumb.map((x) => `<span>${x}</span>`).join("")}</div>
+      <div class="step-t">${sched ? "" : `<button class="chk${it.status === "done" ? " on" : ""}" data-act="stepDone" data-id="${it.id}" title="${it.status === "done" ? "Mark as not done" : "Mark done"}" aria-label="Toggle done" aria-pressed="${it.status === "done"}">${ic("check")}</button>`}<h2>${esc(it.title)}</h2>${st[1] ? `<span class="proj-st ${st[0]}">${st[1]}</span>` : ""}</div>
+      <div class="proj-f">${facts.map((f) => `<span>${f}</span>`).join("")}</div>
+      <div class="sub-h">Instructions</div>
+      ${it.notes.trim() ? `<div class="ai-doc step-doc">${NT().toHTML(it.notes)}</div>` : `<p class="dim step-none">Nothing written for this ${stepWord(it)} yet. Ask below, for example with “Break it down”, and Apply saves the answer here.</p>`}
+      ${links ? `<div class="step-l">${links}</div>` : ""}
+      <div class="step-a">${sched ? "" : `<button class="btn primary sm" data-act="stepDone" data-id="${it.id}">${ic("check")}${it.status === "done" ? "Undo done" : "Done"}</button>`}<button class="btn sm" data-act="stepEdit" data-id="${it.id}">Edit</button><span class="sp"></span>${root ? nav(order[at - 1], "Previous") + nav(order[at + 1], "Next") : ""}</div>
+      <div class="sub-h">${ic("ai")}Ask about this ${stepWord(it)}</div></div>`;
+  }
+  // what the AI is told about the open step: the step, and its whole project with this step marked
+  function stepContext(it) {
+    const root = it.plan && it.plan.role !== "project" ? find(it.plan.id) : null, c = courseOf(it), st = stepState(it), sched = E.SCHEDULED(it.kind);
+    const lk = (x) => x.links.map((l) => `${l[0]} (${l[1]})`);
+    const o = { label: stepWord(it), title: it.title, kind: root ? "" : kLabel(it.kind), day: it.due != null ? (sched ? mDue(it.due) : dayName(it.due)) : "", state: st[1] || (it.status === "doing" ? "In progress" : "Open"),
+      est: it.est ? E.fmtDur(it.est * MIN) : "", course: c ? c.code : "", checkpoint: "", links: lk(it), notes: it.notes, project: null };
+    if (root) {
+      const order = stepOrder(it), stats = E.plans.stats(root, S.items, S.now), cp = it.plan.checkpoint && find(it.plan.checkpoint);
+      if (cp) o.checkpoint = `${cp.title}${cp.due != null ? " (" + dayName(cp.due) + ")" : ""}`;
+      o.project = { title: root.title, notes: root.notes, links: lk(root), progress: `${stats.done} of ${stats.total} done${stats.behind ? ", " + stats.behind + " behind" : ""}`,
+        outline: order.slice(0, 120).map((x) => `- [${x.status === "done" ? "x" : " "}] ${x.due != null ? dayName(x.due) : "no date"} · ${x.plan.role === "checkpoint" ? "CHECKPOINT: " : ""}${x.title}${x.status !== "done" && x.due != null && x.due < S.now ? " (behind)" : ""}${x.id === it.id ? "  <- the one in context" : ""}`) };
+    }
+    return o;
+  }
   // Archiving a project drops the steps still open, so they leave every list; what was done stays as its record.
   function projArchive(id) {
     const root = find(id); if (!root) return;
@@ -1508,7 +1570,7 @@
       <label class="fbox lnk">${ic("links")}<input id="lnkIn" class="finput" placeholder="Paste a link · Enter adds it" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Add a link"></label>
       <textarea class="notes" data-field="notes" placeholder="Notes… (saved on blur)">${esc(it.notes)}</textarea>
       <div class="srcinfo">${it.src === "manual" ? "Added by you" : `Source: ${esc(srcName(it.src))} · ${LIVE ? "checked" : "synced"} ${syncedAgo}m ago · your edits are kept as overrides on re-sync`}</div>
-      <div class="acts">${sched ? "" : `<button class="btn primary" data-act="focus" data-id="${it.id}" data-min="25">${ic("play")}Focus 25</button><button class="btn" data-act="done" data-id="${it.id}">${ic("check")}${it.status === "done" ? "Undo done" : "Done"}</button><button class="btn" data-act="snooze" data-id="${it.id}">${ic("clock")}Snooze</button>`}<button class="btn ghost" data-act="del" data-id="${it.id}">${ic("trash")}Delete</button></div></div></div>`;
+      <div class="acts"><button class="btn" data-act="stepOpen" data-id="${it.id}" title="See it in full and ask your AI about it">${ic("ai")}${it.plan && it.plan.role !== "project" ? "Open step" : "Ask AI"}</button>${sched ? "" : `<button class="btn primary" data-act="focus" data-id="${it.id}" data-min="25">${ic("play")}Focus 25</button><button class="btn" data-act="done" data-id="${it.id}">${ic("check")}${it.status === "done" ? "Undo done" : "Done"}</button><button class="btn" data-act="snooze" data-id="${it.id}">${ic("clock")}Snooze</button>`}<button class="btn ghost" data-act="del" data-id="${it.id}">${ic("trash")}Delete</button></div></div></div>`;
     el.dataset.for = it.id;
     if (swap) MO.ack(el.querySelector(".pb"), "swap");
   }
@@ -2444,7 +2506,7 @@
     if (o.ask && o.go) { const a = S.ai; Promise.resolve(tools).then(() => { if (S.ai === a) aiGo(); }); }
   }
   function aiRender(focus) {
-    const a = S.ai, host = a && (a.host === "side" ? (S.note && S.note.panel === "ai" && $("#nsSide")) : S.overlay === "ai" && $("#aiHost"));
+    const a = S.ai, host = a && (a.host === "side" ? (S.note && S.note.panel === "ai" && $("#nsSide")) : a.host === "step" ? S.overlay === "step" && $("#stepAI") : S.overlay === "ai" && $("#aiHost"));
     if (!host) return;
     const was = $("#aiIn"), val = was ? was.value : a.ask;
     host.innerHTML = a.setup ? aiSetupHTML() : aiHTML(val);
@@ -2457,28 +2519,31 @@
   function aiHTML(val) {
     const a = S.ai, p = aiPrefs(), tool = aiTool(), it = a.note && find(a.note), n = S.note && S.note.id === a.note ? S.note : null;
     const sel = n && n.ed ? n.ed.selectionMD() : "", running = a.run && a.run.status === "running";
+    const pics = it ? new Set(((sel || (n && n.ed ? n.ed.md() : it.notes) || "").match(/\]\(data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+\)/gi) || [])).size : 0;
     const src = !it && a.source, srcChip = src ? `<span class="chip on static" title="${esc(src.url || src.title || "")}">${ic(src.kind === "email" ? "inbox" : "ext")}${esc(src.kind === "email" ? "This email" : src.kind === "selection" ? "The selection" : "This page")}${src.title ? " · " + esc(src.title.length > 40 ? src.title.slice(0, 39) + "…" : src.title) : ""}</span><button class="chip" data-act="aiDropSource" aria-label="Leave it out">${ic("close")}</button>` : "";
-    const presets = (it ? CA.ai.NOTE_PRESETS : src ? CA.ai.SOURCE_PRESETS : CA.ai.PRESETS).map(([l], i) => `<button class="chip" data-act="aiPreset" data-i="${i}">${esc(l)}</button>`).join("");
+    const si = !it && a.item && find(a.item), sw = si ? stepWord(si) : "";
+    const presets = (it ? CA.ai.NOTE_PRESETS : si ? CA.ai.STEP_PRESETS : src ? CA.ai.SOURCE_PRESETS : CA.ai.PRESETS).map(([l], i) => `<button class="chip" data-act="aiPreset" data-i="${i}">${esc(l)}</button>`).join("");
     const share = [["items", "Open items"], ["schedule", "Schedule"], ["courses", "Classes"]].map(([k, l]) => `<button class="chip ${p.share[k] ? "on" : ""}" data-act="aiShare" data-v="${k}" aria-pressed="${!!p.share[k]}">${l}</button>`).join("");
     return `<div class="ai">${a.host === "side" ? `<div class="ai-top"><span class="sub-h">${ic("ai")}Ask AI</span><span class="sp"></span><button class="btn ghost sm" data-act="noteOutline" title="Back to the outline">${ic("outline")}</button></div>` : ""}
       <div class="ai-who"><span class="dim">Using</span><b>${esc(tool.label)}</b><button class="chip" data-act="aiSetup">Change</button></div>
       ${aiModelRow(tool)}
       <div class="ai-pre">${presets}</div>
-      <textarea id="aiIn" rows="3" aria-label="Ask your AI" placeholder="${it ? "About this note, e.g. “make it a study guide with a checklist”" : src ? "About " + CA.ai.SOURCE_NAMES[src.kind] + ", e.g. “add the due dates and skip the rest”" : "Anything, e.g. “plan tonight around the 130A homework”"}">${esc(val || "")}</textarea>
-      <div class="ai-share"><span class="dim">Shares</span>${srcChip}${it ? `<span class="chip on static">${ic("notes")}${sel ? "The selection" : "This note"}</span>` : ""}${share}</div>
+      <textarea id="aiIn" rows="3" aria-label="Ask your AI" placeholder="${it ? "About this note, e.g. “make it a study guide with a checklist”" : si ? "About this " + sw + ", e.g. “what do I type first?”" : src ? "About " + CA.ai.SOURCE_NAMES[src.kind] + ", e.g. “add the due dates and skip the rest”" : "Anything, e.g. “plan tonight around the 130A homework”"}">${esc(val || "")}</textarea>
+      <div class="ai-share"><span class="dim">Shares</span>${srcChip}${si ? `<span class="chip on static">${ic(si.plan ? "projects" : "check")}This ${sw}</span>${si.plan ? `<span class="chip on static">Its project</span>` : ""}` : ""}${it ? `<span class="chip on static">${ic("notes")}${sel ? "The selection" : "This note"}</span>` : ""}${pics ? `<span class="chip ${aiSees(tool) ? "on " : ""}static" title="${aiSees(tool) ? "Your AI looks at the drawings and pictures in this note" : "Only Claude Code can look at pictures. Here your AI gets where each one sits, not what it shows"}">${aiSees(tool) ? plural(Math.min(pics, AI_PIC.max), "picture") : "Pictures not seen"}</span>` : ""}${share}</div>
       <div class="ai-go"><button class="btn primary" data-act="aiGo" ${running ? "disabled" : ""}>${ic("ai")}${running ? "Thinking…" : "Ask"}<kbd>${MOD} Enter</kbd></button>${running ? `<button class="btn" data-act="aiStop">Stop</button>` : ""}<span class="sp"></span><button class="btn ghost sm" data-act="aiRules" title="Notes tagged #ai are instructions your AI always gets">My AI rules</button></div>
       <div class="ai-out" id="aiOut">${aiOutHTML()}</div></div>`;
   }
   function aiOutHTML() {
     const a = S.ai, r = a && a.run;
     if (!r) return `<p class="dim">Your AI gets Collegiapp's formatting rules, your notes tagged <b>#ai</b> and only what's marked under Shares. Changes wait for you to click Apply, and ${MOD}+Z undoes them.</p>`;
-    if (r.status === "paste") return `<div class="ai-paste"><p>The prompt is on your clipboard and ${esc((CA.ai.SITES.find((x) => x[0] === aiPrefs().site) || CA.ai.SITES[0])[1])} opened in your browser. Paste it there${r.prefilled ? " (it may already be filled in)" : ""}, then paste the whole reply here:</p>
+    if (r.status === "paste") return `<div class="ai-paste"><p>The prompt is on your clipboard and ${esc((CA.ai.SITES.find((x) => x[0] === aiPrefs().site) || CA.ai.SITES[0])[1])} opened in your browser. Paste it there${r.prefilled ? " (it may already be filled in)" : ""}, then paste the whole reply here:</p>${r.blind ? `<p class="dim">This note's ${r.blind === 1 ? "picture doesn't" : "pictures don't"} travel by copy and paste. The chat gets where ${r.blind === 1 ? "it sits" : "each one sits"}, not what ${r.blind === 1 ? "it shows" : "they show"}. Use Claude Code in the desktop app to have ${r.blind === 1 ? "it" : "them"} looked at.</p>` : ""}
       <textarea id="aiPaste" rows="5" aria-label="The AI's reply" placeholder="Paste the reply…"></textarea><div class="ai-go"><button class="btn primary" data-act="aiPasteGo">Read reply<kbd>${MOD} Enter</kbd></button><button class="btn ghost" data-act="aiCopy">Copy the prompt again</button></div></div>`;
     if (r.status === "error") return `<div class="ai-err">${ic("close")}<span>${esc(r.err)}</span></div>${r.hint ? `<p class="dim">${r.hint}</p>` : ""}`;
-    const pr = CA.ai.parse(r.text, r.media), it = a.note && find(a.note), hasSel = !!(S.note && S.note.ed && S.note.ed.selectionMD());
-    const label = (x) => x.type === "replace" ? (it ? "Replace this note's text" : "New note") : x.type === "insert" ? (it ? (hasSel ? "Replace the selection" : "Insert at the cursor") : "New note")
+    const pr = CA.ai.parse(r.text, r.media), it = a.note && find(a.note), si = !it && a.item && find(a.item), sw = si ? stepWord(si) : "", hasSel = !!(S.note && S.note.ed && S.note.ed.selectionMD());
+    const label = (x) => x.type === "replace" ? (it ? "Replace this note's text" : si ? `Save as this ${sw}'s instructions` : "New note") : x.type === "insert" ? (it ? (hasSel ? "Replace the selection" : "Insert at the cursor") : si ? `Add to this ${sw}'s instructions` : "New note")
+      : x.type === "links" ? (si ? `Attach ${plural(x.links.length, "link")} to this ${sw}` : `New note · ${plural(x.links.length, "link")}`)
       : x.type === "items" ? `Add ${x.lines.length} task${x.lines.length === 1 ? "" : "s"}` : "New note · " + (x.title || "AI note");
-    const prev = (x) => x.type === "items" ? `<ul>${x.lines.slice(0, 8).map((l) => `<li>${esc(l)}</li>`).join("")}${x.lines.length > 8 ? `<li class="dim">+${x.lines.length - 8} more</li>` : ""}</ul>` : `<div class="ai-doc">${NT().toHTML(x.body)}</div>`;
+    const prev = (x) => x.type === "items" ? `<ul>${x.lines.slice(0, 8).map((l) => `<li>${esc(l)}</li>`).join("")}${x.lines.length > 8 ? `<li class="dim">+${x.lines.length - 8} more</li>` : ""}</ul>` : x.type === "links" ? `<ul>${x.links.map((l) => `<li>${l[0] ? esc(l[0]) + " · " : ""}<span class="dim">${esc(l[1])}</span></li>`).join("")}</ul>` : `<div class="ai-doc">${NT().toHTML(x.body)}</div>`;
     const acts = pr.actions.map((x, i) => `<div class="ai-act${r.applied && r.applied[i] ? " done" : ""}"><div class="ai-ah"><b>${esc(label(x))}</b><span class="sp"></span>${r.applied && r.applied[i] ? `<span class="dim">${ic("check")}Applied</span>` : `<button class="btn sm primary" data-act="aiApply" data-i="${i}">Apply</button>`}</div>${prev(x)}</div>`).join("");
     const more = pr.actions.length > 1 && !(r.applied && pr.actions.every((_, i) => r.applied[i])) ? `<button class="btn sm" data-act="aiApply" data-i="all">Apply all</button>` : "";
     // while it writes, the part being written ends in a teletype's block cursor (pocket.css .tty), and the dots are only
@@ -2499,11 +2564,36 @@
       note: it ? { title: it.title, notes: n && n.ed ? n.ed.md() : it.notes, course: (courseOf(it) || {}).code, tags: it.tags.filter((t) => t.toLowerCase() !== "pinned") } : null,
       selection: n && n.ed ? n.ed.selectionMD() : "",
       source: !it && a.source ? a.source : null,
+      item: !it && a.item && find(a.item) ? stepContext(find(a.item)) : null,
       items: p.share.items ? ranked().slice(0, 25).map((r) => line(r.it)) : [],
       schedule: p.share.schedule ? scheduleItems().filter((x) => x.due < soon).slice(0, 14).map((x) => `- ${mDue(x.due)}${x.end ? " to " + mTime(x.end) : ""} · ${iLabel(x)}: ${x.title}${courseOf(x) ? " · " + courseOf(x).code : ""}${x.location ? " @ " + x.location : ""}`) : [],
       courses: p.share.courses ? S.courses.filter((c) => c.included).map((c) => `- ${c.code} (${c.tag}): ${c.title}`) : [],
     };
   }
+  // The note's drawings and pasted pictures as PNGs the AI can look at, in stand-in order (drawing:1 first). A drawing
+  // is an SVG, so it's painted on white at a readable size; a photo is scaled down when it's large. One that won't
+  // load is left out with its number, so the rest still line up.
+  const AI_PIC = { max: 8, edge: 1400, min: 480 };
+  function aiPicture(src) {
+    return new Promise((res) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w0 = img.naturalWidth || 600, h0 = img.naturalHeight || 400, svg = /^data:image\/svg/i.test(src);
+          let k = Math.min(1, AI_PIC.edge / Math.max(w0, h0)); if (svg) k = Math.min(AI_PIC.edge / Math.max(w0, h0), Math.max(1, AI_PIC.min / Math.min(w0, h0)));
+          if (!svg && k === 1 && /^data:image\/(png|jpeg|gif|webp);base64,/i.test(src)) { const m = /^data:(image\/[a-z]+);base64,(.+)$/i.exec(src); return res({ mime: m[1].toLowerCase(), data: m[2] }); }
+          const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+          const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+          res({ mime: "image/png", data: c.toDataURL("image/png").split(",")[1] });
+        } catch (e) { res(null); }
+      };
+      img.onerror = () => res(null);
+      img.src = src;
+    });
+  }
+  const aiPictures = (media) => Promise.all(media.slice(0, AI_PIC.max).map(aiPicture)).then((list) => list.map((x, i) => x && Object.assign(x, { n: i + 1 })).filter(Boolean));
+  // whether what answers can look at pictures: Claude Code can; a chat website gets text alone
+  const aiSees = (tool) => tool.kind === "cli" && tool.id === "claude";
   function aiGo() {
     const a = S.ai, inp = $("#aiIn"), ask = inp ? inp.value.trim() : a.ask;
     if (!a || !ask) return refuse(inp);
@@ -2513,16 +2603,22 @@
     const ctx = aiContext(ask), media = [];
     if (ctx.note) ctx.note.notes = CA.ai.pack(ctx.note.notes, media);
     ctx.selection = CA.ai.pack(ctx.selection, media);
-    const sys = CA.ai.system(S.items), prompt = CA.ai.prompt(ctx), tool = aiTool(), p = aiPrefs();
+    const sys = CA.ai.system(S.items), tool = aiTool(), p = aiPrefs();
     const r = (a.run = { id: CA.store.uuid(), text: "", status: "running", t0: Date.now(), applied: {}, media });
     if (tool.kind === "cli") {
-      CA.store.invoke("ai_run", { id: r.id, tool: tool.id, prompt, system: sys, model: aiModelArg(tool), effort: p.effort || null }).then((res) => {
+      // the pictures are drawn first, and the prompt says which stand-in each one is
+      (aiSees(tool) && media.length ? aiPictures(media) : Promise.resolve([])).then((pics) => {
+        if (a.run !== r || r.status !== "running") return null;
+        r.pics = pics.length; ctx.pictures = pics.map((x) => x.n);
+        return CA.store.invoke("ai_run", { id: r.id, tool: tool.id, prompt: CA.ai.prompt(ctx), system: sys, model: aiModelArg(tool), effort: p.effort || null, images: pics.map((x) => ({ mime: x.mime, data: x.data })) });
+      }).then((res) => {
+        if (!res) return;
         if (a.run !== r) return;
         r.text = res.text || r.text; r.status = res.error ? "error" : "done"; r.err = res.error; r.hint = res.hint ? esc(res.hint) : ""; r.usage = res.usage || "";
         if (!res.error) CA.sound.ding(); aiRender(); // the carriage's bell at the end of the reply
       }).catch((e) => { if (a.run === r) { r.status = "error"; r.err = String(e); aiRender(); } });
     } else {
-      r.status = "paste"; r.chat = CA.ai.forChat(sys, prompt);
+      r.status = "paste"; r.chat = CA.ai.forChat(sys, CA.ai.prompt(ctx)); r.blind = media.length;
       const url = CA.ai.siteUrl(p.site, r.chat); r.prefilled = /\?q=/.test(url);
       copyOut(r.chat, null, "Prompt copied · paste it into the chat").then(() => openLink(url));
     }
@@ -2537,10 +2633,19 @@
   function aiApply(which) {
     const a = S.ai, r = a && a.run; if (!r) return;
     const acts = CA.ai.parse(r.text, r.media).actions, n = S.note && S.note.id === a.note ? S.note : null, it = a.note && find(a.note);
-    const made = [];
+    const made = [], si = !it && a.item && find(a.item);
     (which === "all" ? acts.map((_, i) => i) : [+which]).forEach((i) => {
       const x = acts[i]; if (!x || r.applied[i]) return;
-      if ((x.type === "replace" || x.type === "insert") && it) {
+      const named = x.type === "links" ? x.links.map((l) => [l[0] || E.linkLabel(l[1]), l[1]]) : [];
+      if (x.type === "links" && si) {
+        const add = named.filter((l) => !si.links.some((h) => h[1] === l[1]));
+        if (add.length) editStep(si, { links: si.links.concat(add) }, add.length > 1 ? "AI links" : "AI link");
+        toast(add.length ? `${plural(add.length, "link")} attached · ${esc(si.title)}` : "Already linked", { undo: !!add.length });
+      } else if (x.type === "links") { if (named.length) made.push(addNote({ title: x.title || "Links", notes: named.map((l) => `- [${l[0]}](${l[1]})`).join("\n") }, { quiet: true })); }
+      else if ((x.type === "replace" || x.type === "insert") && si) {
+        editStep(si, { notes: x.type === "replace" ? x.body : (si.notes ? si.notes.replace(/\s+$/, "") + "\n\n" : "") + x.body }, "AI edit");
+        toast(`Instructions saved · ${esc(si.title)}`, { undo: true });
+      } else if ((x.type === "replace" || x.type === "insert") && it) {
         if (n && n.ed) { if (x.type === "replace") n.ed.set(x.body); else { n.ed.restoreLast(); n.ed.insertMD(x.body); } noteSave({ notes: n.ed.md() }); noteInfo(); MO.ack($("#nsEd"), "flash"); }
         else editStep(it, { notes: x.type === "replace" ? x.body : (it.notes ? it.notes.replace(/\s+$/, "") + "\n\n" : "") + x.body }, "AI edit");
       } else if (x.type === "items") x.lines.forEach((l) => { const t = addFromText(l, null, true); if (t) made.push(t); });
@@ -2560,6 +2665,7 @@
       toast(`Added ${made.length > 1 ? made.length + " items" : esc(made[0].title)}`, { undo: true, actions: notes.length === 1 ? [["Open", () => openNote(notes[0].id)]] : [] });
       S.fx = { flip: true }; if (S.overlay !== "note") renderAll();
     }
+    if (si) { stepRender(); if (!made.length) { S.fx = { flip: true }; renderAll(); } }
     CA.sound.ok(); aiOutSoon();
   }
   // Collegiapp for Firefox sent an email, a page or a selection (bridge.rs /v1/ask): Ask AI opens with it attached,
@@ -3619,7 +3725,9 @@
 
   /* ─────────── events ─────────── */
   const ACTIONS = {
-    go: (el) => go(el.dataset.v), q: (el) => { S.view = "all"; setQ(el.dataset.q); }, sel: (el) => select(el.dataset.id),
+    go: (el) => go(el.dataset.v), q: (el) => { S.view = "all"; setQ(el.dataset.q); }, sel: (el) => (S.lens === "projects" && !isNote(find(el.dataset.id)) ? openStep(el.dataset.id) : select(el.dataset.id)),
+    stepOpen: (el) => openStep(el.dataset.id), stepDone: (el) => { toggleDone(el.dataset.id); stepRender(); },
+    stepEdit: (el) => { closeOv(); select(el.dataset.id, true); },
     projArchive: (el) => projArchive(el.dataset.id), projAll: () => { S.projAll = !S.projAll; renderAll(); },
     toggle: (el) => toggleDone(el.dataset.id, el), done: (el) => { if (S.overlay === "focusdone") closeOv(); toggleDone(el.dataset.id, el); },
     focus: (el) => startFocus(el.dataset.id, +el.dataset.min || 25), snooze: (el) => openSnooze(el.dataset.id), skip: () => skip(), back: () => skip(-1),
@@ -3736,7 +3844,7 @@
     // AI
     aiGo, aiStop, aiApply: (el) => aiApply(el.dataset.i), aiRules, aiTest,
     aiPreset: (el) => {
-      const src = !S.ai.note && S.ai.source, pr = (S.ai.note ? CA.ai.NOTE_PRESETS : src ? CA.ai.SOURCE_PRESETS : CA.ai.PRESETS)[+el.dataset.i], inp = $("#aiIn"); if (!pr || !inp) return;
+      const src = !S.ai.note && S.ai.source, pr = (S.ai.note ? CA.ai.NOTE_PRESETS : S.ai.item ? CA.ai.STEP_PRESETS : src ? CA.ai.SOURCE_PRESETS : CA.ai.PRESETS)[+el.dataset.i], inp = $("#aiIn"); if (!pr || !inp) return;
       const ask = src ? CA.ai.sourcePreset(+el.dataset.i, src.kind) : pr[1];
       inp.value = ask; S.ai.ask = ask;
       if (/: $/.test(ask)) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } else aiGo();
@@ -4141,7 +4249,7 @@
       case "?": e.preventDefault(); return openHelp();
       case "j": case "ArrowDown": e.preventDefault(); return moveSel(1);
       case "k": case "ArrowUp": e.preventDefault(); return moveSel(-1);
-      case "Enter": if (S.sel) { e.preventDefault(); select(S.sel, true); } return;
+      case "Enter": if (S.sel) { e.preventDefault(); if (S.lens === "projects" && !isNote(find(S.sel))) openStep(S.sel); else select(S.sel, true); } return;
       case "x": case " ": e.preventDefault(); if (!tg) return refuse(hinted("x")); mirror("x"); return toggleDone(tg.id);
       case "f": e.preventDefault(); if (focusTop()) mirror("f"); return;
       case "F": e.preventDefault(); return openFocusSetup();
@@ -4296,6 +4404,6 @@
     toast(`Done${it ? " · " + esc(it.title) : ""}. Still focusing until ${mTime(f.end)}${next ? " · next: " + esc(next.title) : ""}`, { ms: 7000 });
     if (S.overlay === "focus") showFocus(false); else renderAll();
   }
-  CA.app = { init() { bind(); bridge(); renderAll(); bindFrame(); bindPower(); setInterval(tick, 1000); }, renderAll, toast, sideEdit, openQuick, openPalette, startFocus, simulate, go, VIEWS, focusTop, openFocusSetup, select, openNote, newNote, openAI,
+  CA.app = { aiPictures, init() { bind(); bridge(); renderAll(); bindFrame(); bindPower(); setInterval(tick, 1000); }, renderAll, toast, sideEdit, openQuick, openPalette, startFocus, simulate, go, VIEWS, focusTop, openFocusSetup, select, openNote, newNote, openAI,
     ic, icons: Object.keys(PIX) }; // the pixel icons, also drawn by the UI kit sheet (docs/UIKit/index.html)
 })();

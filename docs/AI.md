@@ -14,6 +14,7 @@ Either way, the reply comes back as changes you look at and apply with a click.
 | anywhere | `I` or `Mod+J` opens **Ask AI**. Anything typed in search also offers "Ask AI: …". |
 | in a note | the AI side panel, with presets: Format, Organize, Fix writing, Summarize, Study guide, Flashcards, Pull out tasks, Continue. The note (or the selection) is the context. |
 | without a note | presets: Plan my day, What first?, Draft notes on…, Brain dump → tasks, New note… |
+| on a step or any item | open a project step (click it in Projects), or press **Ask AI** in an item's details. The step's instructions and details sit on top and the chat is under them, with presets: Explain it, Break it down, I'm stuck, Quiz me, Catch me up. The step and its whole project (progress, every checkpoint and step, what's behind) are the context. |
 | from Firefox | `integrations/firefox` sends an email, a page or a selection over the bridge (`POST /v1/ask`); Ask AI opens with it attached, with presets Set it up, Just tasks, Save as note, Summarize, Draft a reply. Gmail's **Set it up** runs the first at once. What you apply links back to the email or page. |
 
 **Context.** You choose what goes with the prompt: the note or the selection, your open items, today's schedule. Nothing else leaves the app.
@@ -22,11 +23,11 @@ Either way, the reply comes back as changes you look at and apply with a click.
 
 | tool | plan | what runs |
 |---|---|---|
-| Claude Code | Claude Pro or Max | `claude -p` with `--tools ""`, no session, settings, hooks, MCP servers, slash commands or CLAUDE.md files; the app's rules as the whole system prompt (from a file); Haiku unless you pick Sonnet, Opus or Claude Code's own default |
+| Claude Code | Claude Pro or Max | `claude -p` with `--tools ""`, no session, settings, hooks, MCP servers, slash commands or CLAUDE.md files; the app's rules as the whole system prompt (from a file); Sonnet unless you pick Haiku, Opus or Claude Code's own default |
 | Codex CLI | ChatGPT Plus or Pro | `codex exec` in a read-only sandbox, prompt on stdin |
 | Gemini CLI | your Google account | `gemini`, prompt on stdin |
 
-**Model.** Claude Code shows model chips under "Using" in Ask AI and in AI settings. Codex and Gemini run their CLI's default.
+**Model.** Claude Code shows model chips under "Using" in every chat (Ask AI, a note's panel, a step) and in AI settings. It starts on Sonnet, and the pick is remembered on that computer. Codex and Gemini run their CLI's default.
 
 **How a CLI runs:**
 
@@ -46,7 +47,8 @@ Either way, the reply comes back as changes you look at and apply with a click.
 
 - **How to reply:** a few plain sentences, then blocks the app can apply.
 - **Collegiapp Markdown:** the only formatting a note holds (`docs/NOTES.md`), with sentence-case headings and short paragraphs.
-- **Drawings:** a note's drawings go out as numbered stand-ins, `![Drawing|center 40%](drawing:1)`, instead of their tens of kilobytes of base64 (`CA.ai.pack`). The AI keeps them where they belong and can't make new ones; `CA.ai.parse` puts the real drawings back in what it returns.
+- **Drawings and pictures:** in the text, each one is a numbered stand-in, `![Drawing|center 40%](drawing:1)`, instead of its tens of kilobytes of base64 (`CA.ai.pack`). The AI keeps them where they belong and can't make new ones; `CA.ai.parse` puts the real ones back in what it returns.
+- **What they show:** with Claude Code, the app also sends each drawing and picture as an image (up to eight a request), so the AI can read a diagram or a pasted screenshot. A drawing is painted on white as a PNG first (`aiPictures` in `ui/js/app.js`), and the prompt says which image is which stand-in. Claude Code takes them as one stream-json message (`src-tauri/src/ai.rs`). Codex, Gemini and the chat websites get the text alone, and the Shares row says "Pictures not seen".
 - **The quick-add grammar:** for the tasks it writes, including `whenfree`.
 
 **Your standing instructions** are notes tagged `#ai`. Write them like any note ("Use Cornell headings for lecture notes", "Always end with a summary table"); they're added to every request as the user's own rules and sync with your notes. Collegiapp Markdown still limits what they can ask for.
@@ -61,10 +63,15 @@ The reply says what was done. The changes come as blocks, and each shows as a pr
 | `:::insert` | text replacing the selection, or at the cursor |
 | `:::note Title` | a new note (any number of them) |
 | `:::items` | new tasks, one per line in the quick-add grammar |
+| `:::links` | web addresses attached to the step or item in context, one per line as `Label \| https://…` (without one in context, a new note listing them) |
+
+With a step or item in context, `:::replace` saves the text as its instructions and `:::insert` adds to the end of them.
 
 Every apply is one undo step: `Ctrl+Z` puts the note back as it was, and the undone AI version goes to the trash.
 
 ## From Claude Desktop
+
+`read_note` attaches a note's drawings and pictures as images, so Claude sees them there too (`src-tauri/src/pictures.rs` on the desktop, `connector/pictures.js` in the hosted connector).
 
 The other way round, Claude can write your notes from its own chats and projects without the app open in front of you: `integrations/claude-desktop` is an MCP server for Claude Desktop and Claude Code. The app carries it (`src-tauri/src/mcp.rs`): **Add to Claude Desktop** in Connect sources › Assistants saves it as an extension, `Collegiapp.mcpb`, and opens it for Claude's Install dialog, and **Add to Claude Code** adds it with `claude mcp add`. Releases carry the `.mcpb` too, and `python integrations/claude-desktop/install.py` adds the repo's copy to both for working on it. It reaches the running app over the bridge (`src-tauri/src/bridge.rs`, `/v1/notes` and `/v1/classes`, with the core's `notes.rs` doing the work) and can search, read, create, append to, retitle, file, tag, pin and archive notes, list classes and add tasks in the quick-add grammar. It also makes and changes projects, your long plans of small dated steps (`/v1/projects`, `docs/PROJECTS.md`).
 

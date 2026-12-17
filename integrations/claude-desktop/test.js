@@ -93,6 +93,20 @@ bridge.listen(0, "127.0.0.1", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-ai", version: "1" } });
     assert.strictEqual(init.result.protocolVersion, "2025-06-18");
     assert.match(init.result.instructions, /COLLEGIAPP MARKDOWN/);
+    // nothing for a chatbot to miss: every tool is in the instructions' map and opens with what it's for, and every
+    // option, however deep, says what it takes
+    {
+      const server = require("./server.js");
+      const undescribed = [];
+      const walk = (props, at) => { for (const [k, v] of Object.entries(props || {})) { if (!v.description) undescribed.push(at + k); walk(v.properties, at + k + "."); if (v.items) walk(v.items.properties, at + k + "[]."); } };
+      for (const t of server.TOOLS) {
+        assert.ok(init.result.instructions.includes(`- ${t.name}: `), `the instructions' tool map lists ${t.name}`);
+        assert.ok(t.title && t.description.length > 60, `${t.name} says what it's for`);
+        walk(t.inputSchema.properties, t.name + ".");
+      }
+      assert.deepStrictEqual(undescribed, [], "every option has a description");
+      assert.ok(init.result.instructions.includes(`EVERY TOOL (${server.TOOLS.length} in all`));
+    }
     srv.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     const tools = (await rpc("tools/list")).result.tools.map((t) => t.name);
     assert.deepStrictEqual(tools, ["search_notes", "read_note", "create_note", "append_to_note", "update_note", "search_items", "read_item", "add_item", "update_item", "list_projects", "read_project", "create_project", "update_project", "list_classes", "add_tasks"]);
